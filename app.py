@@ -26,6 +26,8 @@ CUSTOM_STOCKS_FILE = "custom_stocks.json"
 MAX_CUSTOM_ENTRIES = 700
 TC_BASE_URL = "https://tradingcharts.co"
 
+TIMEFRAMES = ["Daily", "5m", "10m", "15m", "30m", "1h", "4h"]
+
 SIGNAL_OPTIONS = [
     "🚀 STRONG BULL (PDH + 15m)",
     "🔻 STRONG BEAR (PDL + 15m)",
@@ -148,8 +150,6 @@ def check_daily_910_reset():
     if "custom_stocks" not in st.session_state:
         st.session_state.custom_stocks = load_custom_stocks()
 
-    # Reset cached market data and default sector list at 9:10 AM IST,
-    # while preserving custom_stocks across days.
     if st.session_state.last_auto_reset_date != active_anchor:
         st.cache_data.clear()
         st.session_state.sectors = DEFAULT_SECTORS.copy()
@@ -308,29 +308,29 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
         "Signal": signal,
         "PDH Status": "Above PDH" if above_pdh else ("Below PDL" if below_pdl else "Inside"),
         "15m ORB Status": "Above 15m H" if above_orb else ("Below 15m L" if below_orb else "Inside"),
-        "Daily %": round(((ltp - prev_close) / prev_close) * 100, 2) if prev_close else 0.0,
-        "5m %": round(pct_change_bars(1), 2),
-        "10m %": round(pct_change_bars(2), 2),
-        "15m %": round(pct_change_bars(3), 2),
-        "30m %": round(pct_change_bars(6), 2),
-        "1h %": round(pct_change_bars(12), 2),
-        "4h %": round(pct_change_bars(48), 2),
         "PDH": round(pdh, 2),
         "PDL": round(pdl, 2),
         "15m High": round(orb_high, 2),
         "15m Low": round(orb_low, 2),
+        "Daily %": round(((ltp - prev_close) / prev_close) * 100, 2) if prev_close else 0.0,
         "Daily Vol": int(round(today_vol)),
         "Daily Vol %": round(daily_vol_pct, 2),
+        "5m %": round(pct_change_bars(1), 2),
         "5m Vol": v5,
         "5m Vol %": vp5,
+        "10m %": round(pct_change_bars(2), 2),
         "10m Vol": v10,
         "10m Vol %": vp10,
+        "15m %": round(pct_change_bars(3), 2),
         "15m Vol": v15,
         "15m Vol %": vp15,
+        "30m %": round(pct_change_bars(6), 2),
         "30m Vol": v30,
         "30m Vol %": vp30,
+        "1h %": round(pct_change_bars(12), 2),
         "1h Vol": v1h,
         "1h Vol %": vp1h,
+        "4h %": round(pct_change_bars(48), 2),
         "4h Vol": v4h,
         "4h Vol %": vp4h,
     }
@@ -414,10 +414,19 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
 # ---------------------------------------------------------
 # 5. TABLE RENDER HELPER (WITH TRADINGCHARTS LINK & COLORING)
 # ---------------------------------------------------------
-PCT_COLS = ["Daily %", "5m %", "10m %", "15m %", "30m %", "1h %", "4h %"]
+PCT_COLS = [f"{tf} %" for tf in TIMEFRAMES]
+VOL_NUM_COLS = [f"{tf} Vol" for tf in TIMEFRAMES]
+VOL_PCT_COLS = [f"{tf} Vol %" for tf in TIMEFRAMES]
 PRICE_COLS = ["LTP", "PDH", "PDL", "15m High", "15m Low"]
-VOL_NUM_COLS = ["Daily Vol", "5m Vol", "10m Vol", "15m Vol", "30m Vol", "1h Vol", "4h Vol"]
-VOL_PCT_COLS = ["Daily Vol %", "5m Vol %", "10m Vol %", "15m Vol %", "30m Vol %", "1h Vol %", "4h Vol %"]
+
+COMBINED_TF_ORDERED_COLS = [
+    "Stock", "TC Chart", "Sector", "Signal", "LTP", "PDH Status", "15m ORB Status",
+    "PDH", "PDL", "15m High", "15m Low",
+] + [
+    col
+    for tf in TIMEFRAMES
+    for col in (f"{tf} %", f"{tf} Vol", f"{tf} Vol %")
+]
 
 
 def _color_pos_neg(val):
@@ -432,7 +441,12 @@ def _color_pos_neg(val):
     return ""
 
 
-def render_scanner_table(df: pd.DataFrame, height: int = 600, include_volume_cols: bool = False):
+def render_scanner_table(
+    df: pd.DataFrame,
+    height: int = 600,
+    include_pct_cols: bool = True,
+    include_volume_cols: bool = False,
+):
     column_config = {
         "TC Chart": st.column_config.LinkColumn(
             label="TradingCharts",
@@ -442,9 +456,14 @@ def render_scanner_table(df: pd.DataFrame, height: int = 600, include_volume_col
     for col in PRICE_COLS:
         if col in df.columns:
             column_config[col] = st.column_config.NumberColumn(col, format="%.2f")
-    for col in PCT_COLS:
-        if col in df.columns:
-            column_config[col] = st.column_config.NumberColumn(col, format="%+.2f%%")
+
+    color_target_cols = []
+    if include_pct_cols:
+        for col in PCT_COLS:
+            if col in df.columns:
+                column_config[col] = st.column_config.NumberColumn(col, format="%+.2f%%")
+                color_target_cols.append(col)
+
     if include_volume_cols:
         for col in VOL_NUM_COLS:
             if col in df.columns:
@@ -452,8 +471,8 @@ def render_scanner_table(df: pd.DataFrame, height: int = 600, include_volume_col
         for col in VOL_PCT_COLS:
             if col in df.columns:
                 column_config[col] = st.column_config.NumberColumn(col, format="%+.2f%%")
+                color_target_cols.append(col)
 
-    color_target_cols = [c for c in PCT_COLS + (VOL_PCT_COLS if include_volume_cols else []) if c in df.columns]
     styled_df = df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else df
 
     st.dataframe(
@@ -528,7 +547,7 @@ with tab1:
             .sort_values(by="Daily %", ascending=False)
             .reset_index(drop=True)
         )
-        render_scanner_table(view_t1)
+        render_scanner_table(view_t1, include_pct_cols=True, include_volume_cols=False)
 
 # ---------------------------------------------------------
 # 8. TAB 2: CUSTOM STOCK SCANNER (UP TO 700 ENTRIES)
@@ -741,23 +760,11 @@ with tab2:
 
         view_t2 = view_t2.sort_values(by="Daily %", ascending=False).reset_index(drop=True)
 
-        drop_price_t2 = [c for c in VOL_NUM_COLS + VOL_PCT_COLS + ["Entry ID"] if c in view_t2.columns]
-        render_scanner_table(view_t2.drop(columns=drop_price_t2), height=480)
+        ordered_cols_present = [c for c in COMBINED_TF_ORDERED_COLS if c in view_t2.columns]
+        combined_t2 = view_t2[ordered_cols_present]
 
-        st.divider()
-        st.subheader("📊 Volume & Volume % (Daily, 5m, 10m, 15m, 30m, 1h, 4h)")
-        vol_cols = [
-            "Stock", "TC Chart", "Sector", "Signal",
-            "Daily Vol", "Daily Vol %",
-            "5m Vol", "5m Vol %",
-            "10m Vol", "10m Vol %",
-            "15m Vol", "15m Vol %",
-            "30m Vol", "30m Vol %",
-            "1h Vol", "1h Vol %",
-            "4h Vol", "4h Vol %",
-        ]
-        vol_view = view_t2[[c for c in vol_cols if c in view_t2.columns]].copy()
-        render_scanner_table(vol_view, height=450, include_volume_cols=True)
+        st.subheader("📊 Combined Breakout, Price % & Volume Scanner (Arranged by Timeframe)")
+        render_scanner_table(combined_t2, height=620, include_pct_cols=True, include_volume_cols=True)
 
         with st.expander("🗑️ Remove Specific Stock-Sector Entries"):
             entry_labels = {
