@@ -412,7 +412,7 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 5. TABLE RENDER HELPER (WITH TRADINGCHARTS LINK & COLORING)
+# 5. TABLE RENDER HELPER (WITH PINNED TOP 3 ROWS & COLORING)
 # ---------------------------------------------------------
 PCT_COLS = [f"{tf} %" for tf in TIMEFRAMES]
 VOL_NUM_COLS = [f"{tf} Vol" for tf in TIMEFRAMES]
@@ -441,12 +441,7 @@ def _color_pos_neg(val):
     return ""
 
 
-def render_scanner_table(
-    df: pd.DataFrame,
-    height: int = 600,
-    include_pct_cols: bool = True,
-    include_volume_cols: bool = False,
-):
+def _build_column_config(df: pd.DataFrame, include_pct_cols: bool, include_volume_cols: bool):
     column_config = {
         "TC Chart": st.column_config.LinkColumn(
             label="TradingCharts",
@@ -473,15 +468,53 @@ def render_scanner_table(
                 column_config[col] = st.column_config.NumberColumn(col, format="%+.2f%%")
                 color_target_cols.append(col)
 
-    styled_df = df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else df
+    return column_config, color_target_cols
 
-    st.dataframe(
-        styled_df,
-        column_config=column_config,
-        use_container_width=True,
-        height=height,
-        hide_index=True,
-    )
+
+def render_scanner_table(
+    df: pd.DataFrame,
+    height: int = 600,
+    include_pct_cols: bool = True,
+    include_volume_cols: bool = False,
+    freeze_top_n: int = 3,
+):
+    if df.empty:
+        return
+
+    column_config, color_target_cols = _build_column_config(df, include_pct_cols, include_volume_cols)
+
+    if freeze_top_n > 0 and len(df) > freeze_top_n:
+        top_df = df.iloc[:freeze_top_n].reset_index(drop=True)
+        rest_df = df.iloc[freeze_top_n:].reset_index(drop=True)
+
+        st.caption(f"📌 Pinned Top {freeze_top_n} Rows (Always Visible)")
+        top_styled = top_df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else top_df
+        st.dataframe(
+            top_styled,
+            column_config=column_config,
+            use_container_width=True,
+            height=42 * freeze_top_n + 42,
+            hide_index=True,
+        )
+
+        st.caption(f"⬇️ Remaining {len(rest_df)} Rows (Scrollable)")
+        rest_styled = rest_df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else rest_df
+        st.dataframe(
+            rest_styled,
+            column_config=column_config,
+            use_container_width=True,
+            height=height,
+            hide_index=True,
+        )
+    else:
+        styled_df = df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else df
+        st.dataframe(
+            styled_df,
+            column_config=column_config,
+            use_container_width=True,
+            height=height,
+            hide_index=True,
+        )
 
 
 def apply_signal_filter(df: pd.DataFrame, filter_choice: str) -> pd.DataFrame:
@@ -547,7 +580,13 @@ with tab1:
             .sort_values(by="Daily %", ascending=False)
             .reset_index(drop=True)
         )
-        render_scanner_table(view_t1, include_pct_cols=True, include_volume_cols=False)
+        render_scanner_table(
+            view_t1,
+            height=550,
+            include_pct_cols=True,
+            include_volume_cols=False,
+            freeze_top_n=3,
+        )
 
 # ---------------------------------------------------------
 # 8. TAB 2: CUSTOM STOCK SCANNER (UP TO 700 ENTRIES)
@@ -764,7 +803,13 @@ with tab2:
         combined_t2 = view_t2[ordered_cols_present]
 
         st.subheader("📊 Combined Breakout, Price % & Volume Scanner (Arranged by Timeframe)")
-        render_scanner_table(combined_t2, height=620, include_pct_cols=True, include_volume_cols=True)
+        render_scanner_table(
+            combined_t2,
+            height=580,
+            include_pct_cols=True,
+            include_volume_cols=True,
+            freeze_top_n=3,
+        )
 
         with st.expander("🗑️ Remove Specific Stock-Sector Entries"):
             entry_labels = {
