@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import uuid
@@ -412,7 +413,7 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 5. TABLE RENDER HELPER (WITH PINNED TOP 3 ROWS & COLORING)
+# 5. FROZEN-COLUMN TABLE RENDERER (FIRST 3 COLUMNS STICKY)
 # ---------------------------------------------------------
 PCT_COLS = [f"{tf} %" for tf in TIMEFRAMES]
 VOL_NUM_COLS = [f"{tf} Vol" for tf in TIMEFRAMES]
@@ -428,47 +429,52 @@ COMBINED_TF_ORDERED_COLS = [
     for col in (f"{tf} %", f"{tf} Vol", f"{tf} Vol %")
 ]
 
+SECTOR_ORDERED_COLS = [
+    "Sector", "TC Chart", "Ticker", "Signal", "LTP", "PDH Status", "15m ORB Status",
+    "PDH", "PDL", "15m High", "15m Low",
+] + PCT_COLS
 
-def _color_pos_neg(val):
-    try:
-        num = float(val)
-    except (TypeError, ValueError):
-        return ""
-    if num > 0:
-        return "color: #16a34a; font-weight: 600;"
-    if num < 0:
-        return "color: #dc2626; font-weight: 600;"
-    return ""
+FROZEN_COL_WIDTHS = [190, 130, 165]
 
 
-def _build_column_config(df: pd.DataFrame, include_pct_cols: bool, include_volume_cols: bool):
-    column_config = {
-        "TC Chart": st.column_config.LinkColumn(
-            label="TradingCharts",
-            display_text="Open Chart ↗",
-        ),
-    }
-    for col in PRICE_COLS:
-        if col in df.columns:
-            column_config[col] = st.column_config.NumberColumn(col, format="%.2f")
+def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
+    if pd.isna(val):
+        return "", ""
 
-    color_target_cols = []
-    if include_pct_cols:
-        for col in PCT_COLS:
-            if col in df.columns:
-                column_config[col] = st.column_config.NumberColumn(col, format="%+.2f%%")
-                color_target_cols.append(col)
+    if col_name == "TC Chart":
+        safe_url = html.escape(str(val), quote=True)
+        link_html = (
+            f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer" '
+            f'style="color:#2563eb;text-decoration:none;font-weight:600;">Open Chart ↗</a>'
+        )
+        return link_html, ""
 
-    if include_volume_cols:
-        for col in VOL_NUM_COLS:
-            if col in df.columns:
-                column_config[col] = st.column_config.NumberColumn(col, format="%d")
-        for col in VOL_PCT_COLS:
-            if col in df.columns:
-                column_config[col] = st.column_config.NumberColumn(col, format="%+.2f%%")
-                color_target_cols.append(col)
+    if col_name in PRICE_COLS:
+        try:
+            return f"{float(val):.2f}", ""
+        except (TypeError, ValueError):
+            return html.escape(str(val)), ""
 
-    return column_config, color_target_cols
+    if col_name in PCT_COLS or col_name in VOL_PCT_COLS:
+        try:
+            num = float(val)
+            style = ""
+            if col_name in color_signed_cols:
+                if num > 0:
+                    style = "color:#16a34a;font-weight:600;"
+                elif num < 0:
+                    style = "color:#dc2626;font-weight:600;"
+            return f"{num:+.2f}%", style
+        except (TypeError, ValueError):
+            return html.escape(str(val)), ""
+
+    if col_name in VOL_NUM_COLS:
+        try:
+            return f"{int(round(float(val))):,}", ""
+        except (TypeError, ValueError):
+            return html.escape(str(val)), ""
+
+    return html.escape(str(val)), ""
 
 
 def render_scanner_table(
@@ -476,45 +482,122 @@ def render_scanner_table(
     height: int = 600,
     include_pct_cols: bool = True,
     include_volume_cols: bool = False,
-    freeze_top_n: int = 3,
+    table_key: str = "scanner_tbl",
 ):
     if df.empty:
+        st.info("No rows match the current filter.")
         return
 
-    column_config, color_target_cols = _build_column_config(df, include_pct_cols, include_volume_cols)
+    cols = list(df.columns)
+    color_signed_cols = set()
+    if include_pct_cols:
+        color_signed_cols.update(c for c in PCT_COLS if c in cols)
+    if include_volume_cols:
+        color_signed_cols.update(c for c in VOL_PCT_COLS if c in cols)
 
-    if freeze_top_n > 0 and len(df) > freeze_top_n:
-        top_df = df.iloc[:freeze_top_n].reset_index(drop=True)
-        rest_df = df.iloc[freeze_top_n:].reset_index(drop=True)
+    offsets = [0, FROZEN_COL_WIDTHS[0], FROZEN_COL_WIDTHS[0] + FROZEN_COL_WIDTHS[1]]
 
-        st.caption(f"📌 Pinned Top {freeze_top_n} Rows (Always Visible)")
-        top_styled = top_df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else top_df
-        st.dataframe(
-            top_styled,
-            column_config=column_config,
-            use_container_width=True,
-            height=42 * freeze_top_n + 42,
-            hide_index=True,
+    sticky_rules = []
+    for idx in range(min(3, len(cols))):
+        w = FROZEN_COL_WIDTHS[idx]
+        left_px = offsets[idx]
+        sticky_rules.append(
+            f"""
+            #{table_key} th:nth-child({idx + 1}),
+            #{table_key} td:nth-child({idx + 1}) {{
+                position: sticky;
+                left: {left_px}px;
+                min-width: {w}px;
+                max-width: {w}px;
+                z-index: 2;
+            }}
+            #{table_key} th:nth-child({idx + 1}) {{
+                background-color: #1e293b;
+                color: #f8fafc;
+                z-index: 4;
+            }}
+            #{table_key} td:nth-child({idx + 1}) {{
+                background-color: #0f172a;
+                color: #f8fafc;
+            }}
+            """
+        )
+    if len(cols) >= 3:
+        sticky_rules.append(
+            f"""
+            #{table_key} th:nth-child(3),
+            #{table_key} td:nth-child(3) {{
+                border-right: 2px solid #475569;
+            }}
+            """
         )
 
-        st.caption(f"⬇️ Remaining {len(rest_df)} Rows (Scrollable)")
-        rest_styled = rest_df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else rest_df
-        st.dataframe(
-            rest_styled,
-            column_config=column_config,
-            use_container_width=True,
-            height=height,
-            hide_index=True,
-        )
-    else:
-        styled_df = df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else df
-        st.dataframe(
-            styled_df,
-            column_config=column_config,
-            use_container_width=True,
-            height=height,
-            hide_index=True,
-        )
+    th_cells = []
+    for idx, col in enumerate(cols):
+        w_style = f"min-width:{FROZEN_COL_WIDTHS[idx]}px;max-width:{FROZEN_COL_WIDTHS[idx]}px;" if idx < 3 else "min-width:115px;"
+        th_cells.append(f'<th style="{w_style}">{html.escape(str(col))}</th>')
+
+    body_rows = []
+    for _, row in df.iterrows():
+        td_cells = []
+        for idx, col in enumerate(cols):
+            cell_text, extra_style = _format_cell_value(col, row[col], color_signed_cols)
+            align = "left" if idx < 4 or col in ("PDH Status", "15m ORB Status") else "right"
+            td_cells.append(f'<td style="text-align:{align};{extra_style}">{cell_text}</td>')
+        body_rows.append(f"<tr>{''.join(td_cells)}</tr>")
+
+    table_html = f"""
+    <style>
+        #{table_key}_wrap {{
+            max-height: {height}px;
+            overflow: auto;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            background-color: #0f172a;
+        }}
+        #{table_key} {{
+            border-collapse: separate;
+            border-spacing: 0;
+            width: max-content;
+            min-width: 100%;
+            font-size: 0.85rem;
+            color: #f8fafc;
+        }}
+        #{table_key} thead th {{
+            position: sticky;
+            top: 0;
+            background-color: #1e293b;
+            color: #f8fafc;
+            padding: 8px 10px;
+            border-bottom: 1px solid #475569;
+            white-space: nowrap;
+            z-index: 3;
+            text-align: left;
+        }}
+        #{table_key} tbody td {{
+            padding: 7px 10px;
+            border-bottom: 1px solid #1e293b;
+            white-space: nowrap;
+            background-color: #0f172a;
+        }}
+        #{table_key} tbody tr:hover td {{
+            background-color: #172554;
+        }}
+        {''.join(sticky_rules)}
+        #{table_key} tbody tr:hover td:nth-child(1),
+        #{table_key} tbody tr:hover td:nth-child(2),
+        #{table_key} tbody tr:hover td:nth-child(3) {{
+            background-color: #172554;
+        }}
+    </style>
+    <div id="{table_key}_wrap">
+        <table id="{table_key}">
+            <thead><tr>{''.join(th_cells)}</tr></thead>
+            <tbody>{''.join(body_rows)}</tbody>
+        </table>
+    </div>
+    """
+    st.markdown(table_html, unsafe_allow_html=True)
 
 
 def apply_signal_filter(df: pd.DataFrame, filter_choice: str) -> pd.DataFrame:
@@ -574,18 +657,19 @@ with tab1:
         )
 
         drop_t1 = [c for c in VOL_NUM_COLS + VOL_PCT_COLS if c in sector_df.columns]
+        ordered_t1_cols = [c for c in SECTOR_ORDERED_COLS if c in sector_df.columns]
         view_t1 = (
             apply_signal_filter(sector_df, t1_filter)
-            .drop(columns=drop_t1)
+            .drop(columns=drop_t1)[ordered_t1_cols]
             .sort_values(by="Daily %", ascending=False)
             .reset_index(drop=True)
         )
         render_scanner_table(
             view_t1,
-            height=550,
+            height=600,
             include_pct_cols=True,
             include_volume_cols=False,
-            freeze_top_n=3,
+            table_key="tab1_sector_table",
         )
 
 # ---------------------------------------------------------
@@ -802,13 +886,13 @@ with tab2:
         ordered_cols_present = [c for c in COMBINED_TF_ORDERED_COLS if c in view_t2.columns]
         combined_t2 = view_t2[ordered_cols_present]
 
-        st.subheader("📊 Combined Breakout, Price % & Volume Scanner (Arranged by Timeframe)")
+        st.subheader("📊 Combined Breakout, Price % & Volume Scanner (First 3 Columns Frozen)")
         render_scanner_table(
             combined_t2,
-            height=580,
+            height=620,
             include_pct_cols=True,
             include_volume_cols=True,
-            freeze_top_n=3,
+            table_key="tab2_combined_table",
         )
 
         with st.expander("🗑️ Remove Specific Stock-Sector Entries"):
