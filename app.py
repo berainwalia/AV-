@@ -28,7 +28,6 @@ MAX_CUSTOM_ENTRIES = 700
 TC_TERMINAL_BASE = "https://tradingcharts.co/terminal?symbol="
 
 TIMEFRAMES = ["Daily", "5m", "10m", "15m", "30m", "1h", "4h"]
-INTRADAY_TFS = ["5m", "10m", "15m", "30m", "1h", "4h"]
 
 SIGNAL_OPTIONS = [
     "🚀 STRONG BULL (PDH + 15m)",
@@ -72,6 +71,9 @@ DEFAULT_SECTORS = {
     "NIFTY TRANS & LOG": "NIFTY_TRANS_LOGIS.NS",
 }
 
+# Exact TradingCharts terminal query values (after `?symbol=`), e.g.:
+# Metal sector -> "NSEI31:NIFTY METAL"  => https://tradingcharts.co/terminal?symbol=NSEI31%3ANIFTY+METAL
+# BPCL stock   -> "NSEE526:BPCL"        => https://tradingcharts.co/terminal?symbol=NSEE526%3ABPCL
 TC_SYMBOL_OVERRIDES = {
     "^CNXMETAL": "NSEI31:NIFTY METAL",
     "NIFTY METAL": "NSEI31:NIFTY METAL",
@@ -436,42 +438,21 @@ VOL_NUM_COLS = [f"{tf} Vol" for tf in TIMEFRAMES]
 VOL_PCT_COLS = [f"{tf} Vol %" for tf in TIMEFRAMES]
 PRICE_COLS = ["LTP", "PDH", "PDL", "15m High", "15m Low"]
 
-COMBINED_TF_ORDERED_COLS = [
-    "Stock",
-    "TC Chart",
-    "Sector",
-    "Signal",
-    "Daily Vol",
-    "Daily Vol %",
-] + [
-    col
-    for tf in INTRADAY_TFS
-    for col in (f"{tf} %", f"{tf} Vol", f"{tf} Vol %")
-] + [
-    "Daily %",
-    "LTP",
-    "PDH Status",
-    "15m ORB Status",
-    "PDH",
-    "PDL",
-    "15m High",
-    "15m Low",
-]
+COMBINED_TF_ORDERED_COLS = (
+    ["Stock", "TC Chart", "Sector", "Signal"]
+    + [
+        col
+        for tf in TIMEFRAMES
+        for col in (f"{tf} %", f"{tf} Vol", f"{tf} Vol %")
+    ]
+    + ["LTP", "PDH Status", "15m ORB Status", "PDH", "PDL", "15m High", "15m Low"]
+)
 
-SECTOR_ORDERED_COLS = [
-    "Sector",
-    "TC Chart",
-    "Ticker",
-    "Signal",
-] + [f"{tf} %" for tf in TIMEFRAMES] + [
-    "LTP",
-    "PDH Status",
-    "15m ORB Status",
-    "PDH",
-    "PDL",
-    "15m High",
-    "15m Low",
-]
+SECTOR_ORDERED_COLS = (
+    ["Sector", "TC Chart", "Ticker", "Signal"]
+    + PCT_COLS
+    + ["LTP", "PDH Status", "15m ORB Status", "PDH", "PDL", "15m High", "15m Low"]
+)
 
 FROZEN_COL_WIDTHS = [190, 130, 165]
 
@@ -972,7 +953,7 @@ with tab2:
         st.subheader("📊 Combined Breakout, Price % & Volume Scanner (First 3 Columns Frozen)")
         sort_col_t2, asc_t2 = render_sort_controls(
             columns=list(combined_t2.columns),
-            default_col="Daily Vol %",
+            default_col="Daily %",
             key_prefix="tab2",
         )
         sorted_t2 = sort_dataframe_by_column(combined_t2, sort_col_t2, asc_t2)
