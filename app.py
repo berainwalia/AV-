@@ -25,7 +25,7 @@ DAILY_RESET_TIME = time(9, 10)  # 9:10 AM IST
 CUSTOM_STOCKS_FILE = "custom_stocks.json"
 MAX_CUSTOM_ENTRIES = 700
 DEFAULT_MIN_TURNOVER_CR = 20.0  # ₹20 Crore minimum turnover
-TRADINGCHARTS_BASE_URL = "https://tradingcharts.co/"
+TRADINGCHARTS_TERMINAL_URL = "https://tradingcharts.co/terminal"
 
 SIGNAL_OPTIONS = [
     "🚀 STRONG BULL (PDH + 15m)",
@@ -69,37 +69,42 @@ DEFAULT_SECTORS = {
     "NIFTY TRANS & LOG": "NIFTY_TRANS_LOGIS.NS",
 }
 
-CHART_SYMBOL_OVERRIDES = {
-    "^NSEI": "NSE:NIFTY",
-    "^NSEBANK": "NSE:BANKNIFTY",
-    "^CNXIT": "NSE:CNXIT",
-    "^CNXAUTO": "NSE:CNXAUTO",
-    "^CNXPHARMA": "NSE:CNXPHARMA",
-    "^CNXFMCG": "NSE:CNXFMCG",
-    "^CNXMETAL": "NSE:CNXMETAL",
-    "^CNXREALTY": "NSE:CNXREALTY",
-    "^CNXENERGY": "NSE:CNXENERGY",
-    "^CNXINFRA": "NSE:CNXINFRA",
-    "^CNXPSUBANK": "NSE:CNXPSUBANK",
-    "^CNXMEDIA": "NSE:CNXMEDIA",
-    "^CNXPSE": "NSE:CNXPSE",
-    "^CNXSERVICE": "NSE:CNXSERVICE",
-    "NIFTY_CEMENT.NS": "NSE:NIFTY_CEMENT",
-    "NIFTY_FIN_SERVICE.NS": "NSE:CNXFIN",
-    "NIFTY_PVT_BANK.NS": "NSE:NIFTY_PVT_BANK",
-    "NIFTY_HEALTHCARE.NS": "NSE:NIFTY_HEALTHCARE",
-    "NIFTY_CONSR_DURBL.NS": "NSE:NIFTY_CONSR_DURBL",
-    "NIFTY_OIL_AND_GAS.NS": "NSE:NIFTY_OIL_AND_GAS",
-    "NIFTY_FINSEREXBNK.NS": "NSE:NIFTY_FINSEREXBNK",
-    "NIFTY_RAILWAYSPSU.NS": "NSE:NIFTY_RAILWAYSPSU",
-    "NIFTY_MS_IT_TELCM.NS": "NSE:NIFTY_MS_IT_TELCM",
-    "CPSE.NS": "NSE:CPSE",
-    "MODEFENCE.NS": "NSE:NIFTYINDIA_DEFENCE",
-    "NIFTY_INDIA_MFG.NS": "NSE:NIFTY_INDIA_MFG",
-    "NIFTY_CAPITAL_MKT.NS": "NSE:NIFTY_CAPITAL_MKT",
-    "NIFTY_CHEMICALS.NS": "NSE:NIFTY_CHEMICALS",
-    "NIFTY_HOUSING.NS": "NSE:NIFTY_HOUSING",
-    "NIFTY_TRANS_LOGIS.NS": "NSE:NIFTY_TRANS_LOGIS",
+# Exact TradingCharts symbol IDs for sectors: "NSEI30:<NAME>"
+SECTOR_TC_SYMBOLS = {
+    "NIFTY 50": "NSEI2600:NIFTY 50",
+    "NIFTY CEMENT": "NSEI30:NIFTY CEMENT",
+    "NIFTY IT": "NSEI30:NIFTY IT",
+    "NIFTY AUTO": "NSEI30:NIFTY AUTO",
+    "NIFTY PHARMA": "NSEI30:NIFTY PHARMA",
+    "NIFTY FMCG": "NSEI30:NIFTY FMCG",
+    "NIFTY METAL": "NSEI30:NIFTY METAL",
+    "NIFTY REALTY": "NSEI30:NIFTY REALTY",
+    "NIFTY ENERGY": "NSEI30:NIFTY ENERGY",
+    "NIFTY INFRA": "NSEI30:NIFTY INFRA",
+    "NIFTY PSU BANK": "NSEI30:NIFTY PSU BANK",
+    "NIFTY MEDIA": "NSEI30:NIFTY MEDIA",
+    "NIFTY FIN SERVICE": "NSEI30:NIFTY FIN SERVICE",
+    "NIFTY PVT BANK": "NSEI30:NIFTY PVT BANK",
+    "NIFTY HEALTHCARE": "NSEI30:NIFTY HEALTHCARE",
+    "NIFTY CONSUMER DUR": "NSEI30:NIFTY CONSUMER DUR",
+    "NIFTY OIL & GAS": "NSEI30:NIFTY OIL & GAS",
+    "NIFTY FINSEREXBNK": "NSEI30:NIFTY FINSEREXBNK",
+    "NIFTY RAILWAYSPSU": "NSEI30:NIFTY RAILWAYSPSU",
+    "NIFTY MS IT TELCM": "NSEI30:NIFTY MS IT TELCM",
+    "NIFTY PSE": "NSEI30:NIFTY PSE",
+    "NIFTY SERVICES": "NSEI30:NIFTY SERVICES",
+    "NIFTY CPSE": "NSEI30:NIFTY CPSE",
+    "NIFTY INDIA DEFENCE": "NSEI30:NIFTY INDIA DEFENCE",
+    "NIFTY INDIA MFG": "NSEI30:NIFTY INDIA MFG",
+    "NIFTY CAPITAL MKT": "NSEI30:NIFTY CAPITAL MKT",
+    "NIFTY CHEMICALS": "NSEI30:NIFTY CHEMICALS",
+    "NIFTY HOUSING": "NSEI30:NIFTY HOUSING",
+    "NIFTY TRANS & LOG": "NSEI30:NIFTY TRANS & LOG",
+}
+
+# Exact TradingCharts exchange-code prefixes for stocks: "NSEE<CODE>"
+STOCK_TC_PREFIXES = {
+    "IPCALAB": "NSEE1633",
 }
 
 DEFAULT_CUSTOM_STOCKS = [
@@ -120,17 +125,25 @@ def normalize_ticker(raw_symbol: str) -> str:
     return sym
 
 
-def build_tradingcharts_url(ticker: str) -> str:
-    clean = str(ticker).strip().upper()
-    if clean in CHART_SYMBOL_OVERRIDES:
-        chart_sym = CHART_SYMBOL_OVERRIDES[clean]
-    elif clean.endswith(".NS"):
-        chart_sym = f"NSE:{clean[:-3]}"
-    elif clean.endswith(".BO"):
-        chart_sym = f"BSE:{clean[:-3]}"
+def build_tradingcharts_url(ticker: str, label: str = "", is_sector: bool = False) -> str:
+    clean_ticker = str(ticker).strip().upper()
+    clean_label = str(label).strip().upper()
+
+    if is_sector:
+        tc_sym = SECTOR_TC_SYMBOLS.get(clean_label) or SECTOR_TC_SYMBOLS.get(clean_ticker)
+        if not tc_sym:
+            sector_name = clean_label if clean_label else clean_ticker.lstrip("^")
+            tc_sym = f"NSEI30:{sector_name}"
+        return f"{TRADINGCHARTS_TERMINAL_URL}?symbol={quote(tc_sym, safe='')}"
+
+    if clean_ticker.endswith(".NS") or clean_ticker.endswith(".BO"):
+        base_sym = clean_ticker[:-3]
     else:
-        chart_sym = f"NSE:{clean.lstrip('^')}"
-    return f"{TRADINGCHARTS_BASE_URL}?symbol={quote(chart_sym, safe=':')}"
+        base_sym = clean_ticker.lstrip("^")
+
+    prefix = STOCK_TC_PREFIXES.get(base_sym)
+    tc_stock_sym = f"{prefix}:{base_sym}" if prefix else f"NSE:{base_sym}"
+    return f"{TRADINGCHARTS_TERMINAL_URL}?symbol={quote(tc_stock_sym, safe='')}"
 
 
 def load_custom_stocks():
@@ -416,7 +429,7 @@ def build_sectors_df(sector_dict: dict, metrics_map: dict) -> pd.DataFrame:
             }
             rows.append({
                 "Sector": name,
-                "TC Chart": build_tradingcharts_url(ticker),
+                "TC Chart": build_tradingcharts_url(ticker, label=name, is_sector=True),
                 "Ticker": ticker,
                 **sector_metrics,
             })
@@ -433,7 +446,7 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
             rows.append({
                 "Entry ID": item["id"],
                 "Stock": sym,
-                "TC Chart": build_tradingcharts_url(sym),
+                "TC Chart": build_tradingcharts_url(sym, label=sym, is_sector=False),
                 "Sector": sec,
                 **m,
             })
@@ -452,7 +465,7 @@ def build_high_turnover_df(entries: list, metrics_map: dict, min_turnover_cr: fl
             seen_symbols.add(sym)
             rows.append({
                 "Stock": sym,
-                "TC Chart": build_tradingcharts_url(sym),
+                "TC Chart": build_tradingcharts_url(sym, label=sym, is_sector=False),
                 "Sector": item["sector"],
                 **m,
             })
