@@ -4,7 +4,7 @@ import os
 import uuid
 from datetime import datetime, time, timedelta
 from io import StringIO
-from urllib.parse import quote
+from urllib.parse import quote_plus
 
 import pandas as pd
 import pytz
@@ -25,7 +25,7 @@ IST = pytz.timezone("Asia/Kolkata")
 DAILY_RESET_TIME = time(9, 10)  # 9:10 AM IST
 CUSTOM_STOCKS_FILE = "custom_stocks.json"
 MAX_CUSTOM_ENTRIES = 700
-TC_BASE_URL = "https://tradingcharts.co"
+TC_TERMINAL_BASE = "https://tradingcharts.co/terminal?symbol="
 
 TIMEFRAMES = ["Daily", "5m", "10m", "15m", "30m", "1h", "4h"]
 
@@ -71,9 +71,14 @@ DEFAULT_SECTORS = {
     "NIFTY TRANS & LOG": "NIFTY_TRANS_LOGIS.NS",
 }
 
+# Exact TradingCharts terminal query values (after `?symbol=`), e.g.:
+# Metal sector -> "NSEI31:NIFTY METAL"  => https://tradingcharts.co/terminal?symbol=NSEI31%3ANIFTY+METAL
+# BPCL stock   -> "NSEE526:BPCL"        => https://tradingcharts.co/terminal?symbol=NSEE526%3ABPCL
 TC_SYMBOL_OVERRIDES = {
-    "^NSEI": TC_BASE_URL,
-    "^NSEBANK": TC_BASE_URL,
+    "^CNXMETAL": "NSEI31:NIFTY METAL",
+    "NIFTY METAL": "NSEI31:NIFTY METAL",
+    "BPCL.NS": "NSEE526:BPCL",
+    "BPCL": "NSEE526:BPCL",
 }
 
 DEFAULT_CUSTOM_STOCKS = [
@@ -94,12 +99,25 @@ def normalize_ticker(raw_symbol: str) -> str:
     return sym
 
 
-def build_tradingcharts_url(ticker: str) -> str:
-    clean = str(ticker).strip().upper()
-    if clean in TC_SYMBOL_OVERRIDES:
-        return TC_SYMBOL_OVERRIDES[clean]
-    _ = quote(clean, safe=":")
-    return TC_BASE_URL
+def build_tradingcharts_url(ticker: str, display_label: str = "", is_sector: bool = False) -> str:
+    clean_ticker = str(ticker).strip().upper()
+    clean_label = str(display_label).strip().upper()
+
+    if clean_ticker in TC_SYMBOL_OVERRIDES:
+        tc_param = TC_SYMBOL_OVERRIDES[clean_ticker]
+    elif clean_label in TC_SYMBOL_OVERRIDES:
+        tc_param = TC_SYMBOL_OVERRIDES[clean_label]
+    elif is_sector:
+        sector_name = clean_label or clean_ticker.lstrip("^").replace("_", " ")
+        tc_param = f"NSEI31:{sector_name}"
+    elif clean_ticker.endswith(".BO"):
+        tc_param = f"BSEE526:{clean_ticker[:-3]}"
+    elif clean_ticker.endswith(".NS"):
+        tc_param = f"NSEE526:{clean_ticker[:-3]}"
+    else:
+        tc_param = f"NSEE526:{clean_ticker.lstrip('^')}"
+
+    return f"{TC_TERMINAL_BASE}{quote_plus(tc_param)}"
 
 
 def load_custom_stocks():
@@ -388,7 +406,7 @@ def build_sectors_df(sector_dict: dict, metrics_map: dict) -> pd.DataFrame:
         if m:
             rows.append({
                 "Sector": name,
-                "TC Chart": build_tradingcharts_url(ticker),
+                "TC Chart": build_tradingcharts_url(ticker, display_label=name, is_sector=True),
                 "Ticker": ticker,
                 **m,
             })
@@ -405,7 +423,7 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
             rows.append({
                 "Entry ID": item["id"],
                 "Stock": sym,
-                "TC Chart": build_tradingcharts_url(sym),
+                "TC Chart": build_tradingcharts_url(sym, display_label=sym, is_sector=False),
                 "Sector": sec,
                 **m,
             })
