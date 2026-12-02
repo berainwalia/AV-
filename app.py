@@ -148,11 +148,11 @@ def check_daily_910_reset():
     if "custom_stocks" not in st.session_state:
         st.session_state.custom_stocks = load_custom_stocks()
 
+    # Reset cached market data and default sector list at 9:10 AM IST,
+    # while preserving custom_stocks across days.
     if st.session_state.last_auto_reset_date != active_anchor:
         st.cache_data.clear()
         st.session_state.sectors = DEFAULT_SECTORS.copy()
-        st.session_state.custom_stocks = [item.copy() for item in DEFAULT_CUSTOM_STOCKS]
-        save_custom_stocks(st.session_state.custom_stocks)
         st.session_state.last_auto_reset_date = active_anchor
         st.session_state.last_auto_reset_ts = now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
 
@@ -174,7 +174,7 @@ with st.sidebar:
     if auto_refresh:
         st_autorefresh(interval=refresh_interval * 1000, key="datarefresh")
 
-    st.info("🕘 **Daily Auto-Reset:** Enabled for **9:10 AM IST** every day.")
+    st.info("🕘 **Daily Auto-Reset:** Enabled for **9:10 AM IST** (custom stock list is preserved).")
     if st.session_state.get("last_auto_reset_ts"):
         st.caption(f"Last 9:10 AM reset ran: {st.session_state.last_auto_reset_ts}")
 
@@ -412,12 +412,24 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 5. TABLE RENDER HELPER (WITH TRADINGCHARTS LINK COLUMN)
+# 5. TABLE RENDER HELPER (WITH TRADINGCHARTS LINK & COLORING)
 # ---------------------------------------------------------
 PCT_COLS = ["Daily %", "5m %", "10m %", "15m %", "30m %", "1h %", "4h %"]
 PRICE_COLS = ["LTP", "PDH", "PDL", "15m High", "15m Low"]
 VOL_NUM_COLS = ["Daily Vol", "5m Vol", "10m Vol", "15m Vol", "30m Vol", "1h Vol", "4h Vol"]
 VOL_PCT_COLS = ["Daily Vol %", "5m Vol %", "10m Vol %", "15m Vol %", "30m Vol %", "1h Vol %", "4h Vol %"]
+
+
+def _color_pos_neg(val):
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return ""
+    if num > 0:
+        return "color: #16a34a; font-weight: 600;"
+    if num < 0:
+        return "color: #dc2626; font-weight: 600;"
+    return ""
 
 
 def render_scanner_table(df: pd.DataFrame, height: int = 600, include_volume_cols: bool = False):
@@ -441,8 +453,11 @@ def render_scanner_table(df: pd.DataFrame, height: int = 600, include_volume_col
             if col in df.columns:
                 column_config[col] = st.column_config.NumberColumn(col, format="%+.2f%%")
 
+    color_target_cols = [c for c in PCT_COLS + (VOL_PCT_COLS if include_volume_cols else []) if c in df.columns]
+    styled_df = df.style.map(_color_pos_neg, subset=color_target_cols) if color_target_cols else df
+
     st.dataframe(
-        df,
+        styled_df,
         column_config=column_config,
         use_container_width=True,
         height=height,
@@ -465,7 +480,7 @@ st.title("📊 Real-Time Sector & Stock Breakout Dashboard")
 st.caption(
     f"Sectors: **{len(st.session_state.sectors)}** | "
     f"Custom Stock Entries: **{len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES}** | "
-    f"Auto-Reset: **9:10 AM IST** | "
+    f"Auto-Reset: **9:10 AM IST** (Stocks Persisted) | "
     f"Last Updated: **{datetime.now(IST).strftime('%d %b %Y, %I:%M:%S %p IST')}**"
 )
 
@@ -698,8 +713,12 @@ with tab2:
 
         f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
         with f_col1:
-            available_sectors = ["All Sectors"] + sorted(stock_df["Sector"].unique().tolist())
-            selected_sec_filter = st.selectbox("Filter by Sector:", available_sectors, key="tab2_sec_filter")
+            available_sectors = sorted(stock_df["Sector"].unique().tolist())
+            selected_sec_filters = st.multiselect(
+                "Filter by Sector (select one or more; empty = all):",
+                available_sectors,
+                key="tab2_sec_filter",
+            )
         with f_col2:
             present_signals = [opt for opt in SIGNAL_OPTIONS if opt in stock_df["Signal"].unique()]
             signal_filter_choices = ["All Signals"] + present_signals
@@ -712,8 +731,8 @@ with tab2:
             search_stock = st.text_input("Search Stock Symbol:", placeholder="e.g., RELIANCE", key="tab2_search")
 
         view_t2 = stock_df.copy()
-        if selected_sec_filter != "All Sectors":
-            view_t2 = view_t2[view_t2["Sector"] == selected_sec_filter]
+        if selected_sec_filters:
+            view_t2 = view_t2[view_t2["Sector"].isin(selected_sec_filters)]
         if selected_sig_filter != "All Signals":
             view_t2 = view_t2[view_t2["Signal"] == selected_sig_filter]
         if search_stock.strip():
