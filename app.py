@@ -25,6 +25,7 @@ DAILY_RESET_TIME = time(9, 10)  # 9:10 AM IST
 CUSTOM_STOCKS_FILE = "custom_stocks.json"
 MAX_CUSTOM_ENTRIES = 700
 DEFAULT_MIN_TURNOVER_CR = 20.0  # ₹20 Crore minimum turnover
+TRADINGCHARTS_BASE_URL = "https://tradingcharts.co/"
 
 SIGNAL_OPTIONS = [
     "🚀 STRONG BULL (PDH + 15m)",
@@ -68,7 +69,7 @@ DEFAULT_SECTORS = {
     "NIFTY TRANS & LOG": "NIFTY_TRANS_LOGIS.NS",
 }
 
-TV_SYMBOL_OVERRIDES = {
+CHART_SYMBOL_OVERRIDES = {
     "^NSEI": "NSE:NIFTY",
     "^NSEBANK": "NSE:BANKNIFTY",
     "^CNXIT": "NSE:CNXIT",
@@ -119,17 +120,17 @@ def normalize_ticker(raw_symbol: str) -> str:
     return sym
 
 
-def build_tradingview_url(ticker: str) -> str:
+def build_tradingcharts_url(ticker: str) -> str:
     clean = str(ticker).strip().upper()
-    if clean in TV_SYMBOL_OVERRIDES:
-        tv_sym = TV_SYMBOL_OVERRIDES[clean]
+    if clean in CHART_SYMBOL_OVERRIDES:
+        chart_sym = CHART_SYMBOL_OVERRIDES[clean]
     elif clean.endswith(".NS"):
-        tv_sym = f"NSE:{clean[:-3]}"
+        chart_sym = f"NSE:{clean[:-3]}"
     elif clean.endswith(".BO"):
-        tv_sym = f"BSE:{clean[:-3]}"
+        chart_sym = f"BSE:{clean[:-3]}"
     else:
-        tv_sym = f"NSE:{clean.lstrip('^')}"
-    return f"https://www.tradingview.com/chart/?symbol={quote(tv_sym, safe=':')}"
+        chart_sym = f"NSE:{clean.lstrip('^')}"
+    return f"{TRADINGCHARTS_BASE_URL}?symbol={quote(chart_sym, safe=':')}"
 
 
 def load_custom_stocks():
@@ -415,7 +416,7 @@ def build_sectors_df(sector_dict: dict, metrics_map: dict) -> pd.DataFrame:
             }
             rows.append({
                 "Sector": name,
-                "TV Chart": build_tradingview_url(ticker),
+                "TC Chart": build_tradingcharts_url(ticker),
                 "Ticker": ticker,
                 **sector_metrics,
             })
@@ -432,7 +433,7 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
             rows.append({
                 "Entry ID": item["id"],
                 "Stock": sym,
-                "TV Chart": build_tradingview_url(sym),
+                "TC Chart": build_tradingcharts_url(sym),
                 "Sector": sec,
                 **m,
             })
@@ -451,7 +452,7 @@ def build_high_turnover_df(entries: list, metrics_map: dict, min_turnover_cr: fl
             seen_symbols.add(sym)
             rows.append({
                 "Stock": sym,
-                "TV Chart": build_tradingview_url(sym),
+                "TC Chart": build_tradingcharts_url(sym),
                 "Sector": item["sector"],
                 **m,
             })
@@ -526,8 +527,8 @@ def render_scanner_table(df: pd.DataFrame, height: int = 600):
         styled = styled.format(format_dict)
 
     column_config = {
-        "TV Chart": st.column_config.LinkColumn(
-            label="TradingView",
+        "TC Chart": st.column_config.LinkColumn(
+            label="TradingCharts",
             display_text="Open Chart ↗",
         ),
     }
