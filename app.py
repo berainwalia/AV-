@@ -197,7 +197,11 @@ def check_daily_910_reset():
     if st.session_state.last_auto_reset_date != active_anchor:
         st.cache_data.clear()
         st.session_state.sectors = DEFAULT_SECTORS.copy()
-        # Custom stocks in st.session_state and custom_stocks.json are preserved across daily resets.
+
+        # Remove the next 2 lines if you want to keep your custom stock list across days
+        st.session_state.custom_stocks = [item.copy() for item in DEFAULT_CUSTOM_STOCKS]
+        save_custom_stocks(st.session_state.custom_stocks)
+
         st.session_state.last_auto_reset_date = active_anchor
         st.session_state.last_auto_reset_ts = now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
 
@@ -219,7 +223,7 @@ with st.sidebar:
     if auto_refresh:
         st_autorefresh(interval=refresh_interval * 1000, key="datarefresh")
 
-    st.info("🕘 **Daily Auto-Reset:** Enabled for **9:10 AM IST** (custom stock list is kept).")
+    st.info("🕘 **Daily Auto-Reset:** Enabled for **9:10 AM IST** every day.")
     if st.session_state.get("last_auto_reset_ts"):
         st.caption(f"Last 9:10 AM reset ran: {st.session_state.last_auto_reset_ts}")
 
