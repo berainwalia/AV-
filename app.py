@@ -413,7 +413,7 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 5. FROZEN-COLUMN TABLE RENDERER (FIRST 3 COLUMNS STICKY)
+# 5. FROZEN-COLUMN TABLE RENDERER & SORTING CONTROLS
 # ---------------------------------------------------------
 PCT_COLS = [f"{tf} %" for tf in TIMEFRAMES]
 VOL_NUM_COLS = [f"{tf} Vol" for tf in TIMEFRAMES]
@@ -435,6 +435,49 @@ SECTOR_ORDERED_COLS = [
 ] + PCT_COLS
 
 FROZEN_COL_WIDTHS = [190, 130, 165]
+
+
+def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -> pd.DataFrame:
+    if df.empty or sort_col not in df.columns:
+        return df.reset_index(drop=True)
+
+    series = df[sort_col]
+    numeric_series = pd.to_numeric(series, errors="coerce")
+    if numeric_series.notna().any():
+        sort_key = numeric_series.fillna(float("-inf") if ascending else float("inf"))
+        return (
+            df.assign(_sort_key=sort_key)
+            .sort_values(by="_sort_key", ascending=ascending, kind="mergesort")
+            .drop(columns=["_sort_key"])
+            .reset_index(drop=True)
+        )
+
+    return df.sort_values(
+        by=sort_col,
+        ascending=ascending,
+        key=lambda s: s.astype(str).str.lower(),
+        kind="mergesort",
+    ).reset_index(drop=True)
+
+
+def render_sort_controls(columns: list[str], default_col: str, key_prefix: str):
+    s_col1, s_col2 = st.columns([3, 2])
+    default_idx = columns.index(default_col) if default_col in columns else 0
+    with s_col1:
+        selected_sort_col = st.selectbox(
+            "Sort Table by Column:",
+            options=columns,
+            index=default_idx,
+            key=f"{key_prefix}_sort_col",
+        )
+    with s_col2:
+        selected_order = st.radio(
+            "Sort Order:",
+            ["Descending", "Ascending"],
+            horizontal=True,
+            key=f"{key_prefix}_sort_order",
+        )
+    return selected_sort_col, selected_order == "Ascending"
 
 
 def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
@@ -658,12 +701,15 @@ with tab1:
 
         drop_t1 = [c for c in VOL_NUM_COLS + VOL_PCT_COLS if c in sector_df.columns]
         ordered_t1_cols = [c for c in SECTOR_ORDERED_COLS if c in sector_df.columns]
-        view_t1 = (
-            apply_signal_filter(sector_df, t1_filter)
-            .drop(columns=drop_t1)[ordered_t1_cols]
-            .sort_values(by="Daily %", ascending=False)
-            .reset_index(drop=True)
+        filtered_t1 = apply_signal_filter(sector_df, t1_filter).drop(columns=drop_t1)[ordered_t1_cols]
+
+        sort_col_t1, asc_t1 = render_sort_controls(
+            columns=list(filtered_t1.columns),
+            default_col="Daily %",
+            key_prefix="tab1",
         )
+        view_t1 = sort_dataframe_by_column(filtered_t1, sort_col_t1, asc_t1)
+
         render_scanner_table(
             view_t1,
             height=600,
@@ -881,14 +927,19 @@ with tab2:
             q = search_stock.strip().upper()
             view_t2 = view_t2[view_t2["Stock"].str.upper().str.contains(q, na=False)]
 
-        view_t2 = view_t2.sort_values(by="Daily %", ascending=False).reset_index(drop=True)
-
         ordered_cols_present = [c for c in COMBINED_TF_ORDERED_COLS if c in view_t2.columns]
         combined_t2 = view_t2[ordered_cols_present]
 
         st.subheader("📊 Combined Breakout, Price % & Volume Scanner (First 3 Columns Frozen)")
+        sort_col_t2, asc_t2 = render_sort_controls(
+            columns=list(combined_t2.columns),
+            default_col="Daily %",
+            key_prefix="tab2",
+        )
+        sorted_t2 = sort_dataframe_by_column(combined_t2, sort_col_t2, asc_t2)
+
         render_scanner_table(
-            combined_t2,
+            sorted_t2,
             height=620,
             include_pct_cols=True,
             include_volume_cols=True,
