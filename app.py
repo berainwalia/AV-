@@ -197,7 +197,6 @@ def check_daily_910_reset():
     if st.session_state.last_auto_reset_date != active_anchor:
         st.cache_data.clear()
         st.session_state.sectors = DEFAULT_SECTORS.copy()
-        # Custom stocks in st.session_state and custom_stocks.json are preserved across daily resets.
         st.session_state.last_auto_reset_date = active_anchor
         st.session_state.last_auto_reset_ts = now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
 
@@ -252,8 +251,38 @@ with st.sidebar:
 # ---------------------------------------------------------
 # 4. MARKET METRICS ENGINE (SHARED BY SECTORS & STOCKS)
 # ---------------------------------------------------------
-def compute_metrics_for_ticker(df: pd.DataFrame):
-    df = df.dropna(how="all")
+def _extract_1d_series(df: pd.DataFrame, col_name: str, default_val: float = 0.0) -> pd.Series:
+    if col_name not in df.columns:
+        return pd.Series(default_val, index=df.index, dtype="float64")
+    col = df[col_name]
+    if isinstance(col, pd.DataFrame):
+        col = col.iloc[:, 0]
+    return pd.to_numeric(col, errors="coerce")
+
+
+def _normalize_ohlcv_df(raw_df: pd.DataFrame) -> pd.DataFrame:
+    if raw_df is None or raw_df.empty:
+        return pd.DataFrame()
+    df = raw_df.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        # Flatten if needed while preserving OHLCV field names
+        level_0 = set(df.columns.get_level_values(0))
+        level_1 = set(df.columns.get_level_values(1))
+        ohlcv_names = {"Open", "High", "Low", "Close", "Adj Close", "Volume"}
+        if level_0 & ohlcv_names:
+            df.columns = df.columns.get_level_values(0)
+        elif level_1 & ohlcv_names:
+            df.columns = df.columns.get_level_values(1)
+
+    normalized = pd.DataFrame(index=df.index)
+    for field in ["Open", "High", "Low", "Close", "Volume"]:
+        normalized[field] = _extract_1d_series(df, field, default_val=0.0)
+    normalized = normalized.dropna(subset=["High", "Low", "Close"], how="all")
+    return normalized
+
+
+def compute_metrics_for_ticker(raw_df: pd.DataFrame):
+    df = _normalize_ohlcv_df(raw_df)
     if df.empty or len(df) < 5:
         return None
 
@@ -262,7 +291,7 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
     else:
         df.index = df.index.tz_convert(IST)
 
-    df = df.copy()
+    df = df.sort_index()
     df["Date"] = df.index.date
     unique_dates = sorted(df["Date"].unique())
     if len(unique_dates) < 2:
@@ -271,8 +300,8 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
     today_date = unique_dates[-1]
     prev_date = unique_dates[-2]
 
-    today_df = df[df["Date"] == today_date]
-    prev_df = df[df["Date"] == prev_date]
+    today_df = df[df["Date"] == today_date].dropna(subset=["Close"])
+    prev_df = df[df["Date"] == prev_date].dropna(subset=["High", "Low", "Close"])
 
     if today_df.empty or prev_df.empty:
         return None
@@ -283,7 +312,10 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
     pdh = float(prev_df["High"].max())
     pdl = float(prev_df["Low"].min())
 
-    orb_df = today_df.between_time(time(9, 15), time(9, 29))
+    # First 15 minutes of NSE session: 09:15 to 09:29 IST (9:15, 9:20, 9:25 5m candles)
+    orb_df = today_df.between_time(time(9, 15), time(9, 29), inclusive="both")
+    orb_ready = len(orb_df) >= 3 or today_df.index[-1].time() >= time(9, 30)
+
     if not orb_df.empty:
         orb_high = float(orb_df["High"].max())
         orb_low = float(orb_df["Low"].min())
@@ -293,9 +325,11 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
 
     above_pdh = ltp > pdh
     below_pdl = ltp < pdl
-    above_orb = ltp > orb_high
-    below_orb = ltp < orb_low
+    above_orb = orb_ready and (ltp > orb_high)
+    below_orb = orb_ready and (ltp < orb_low)
 
+    # Strong Bull: crosses above BOTH 15m High today AND Previous Day High (PDH)
+    # Strong Bear: crosses below BOTH 15m Low today AND Previous Day Low (PDL)
     if above_pdh and above_orb:
         signal = SIGNAL_OPTIONS[0]
     elif below_pdl and below_orb:
@@ -318,9 +352,9 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
                 return ((ltp - past_price) / past_price) * 100
         return 0.0
 
-    vol_series = df["Volume"].fillna(0.0) if "Volume" in df.columns else pd.Series(0.0, index=df.index)
-    today_vol_series = today_df["Volume"].fillna(0.0) if "Volume" in today_df.columns else pd.Series(0.0, index=today_df.index)
-    prev_vol_series = prev_df["Volume"].fillna(0.0) if "Volume" in prev_df.columns else pd.Series(0.0, index=prev_df.index)
+    vol_series = df["Volume"].fillna(0.0)
+    today_vol_series = today_df["Volume"].fillna(0.0)
+    prev_vol_series = prev_df["Volume"].fillna(0.0)
 
     daily_vol = float(today_vol_series.sum())
     prev_daily_vol = float(prev_vol_series.sum())
@@ -396,15 +430,24 @@ def fetch_batch_metrics(unique_tickers_tuple: tuple):
         threads=True,
     )
 
+    if raw_5m is None or raw_5m.empty:
+        return {}
+
     metrics_map = {}
     for ticker in tickers:
         try:
             if len(tickers) == 1:
                 df = raw_5m
             else:
-                if ticker not in raw_5m.columns.get_level_values(0):
-                    continue
-                df = raw_5m[ticker]
+                if isinstance(raw_5m.columns, pd.MultiIndex):
+                    if ticker in raw_5m.columns.get_level_values(0):
+                        df = raw_5m[ticker]
+                    elif ticker in raw_5m.columns.get_level_values(-1):
+                        df = raw_5m.xs(ticker, level=-1, axis=1)
+                    else:
+                        continue
+                else:
+                    df = raw_5m
             computed = compute_metrics_for_ticker(df)
             if computed:
                 metrics_map[ticker] = computed
