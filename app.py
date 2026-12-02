@@ -24,6 +24,7 @@ IST = pytz.timezone("Asia/Kolkata")
 DAILY_RESET_TIME = time(9, 10)  # 9:10 AM IST
 CUSTOM_STOCKS_FILE = "custom_stocks.json"
 MAX_CUSTOM_ENTRIES = 700
+DEFAULT_MIN_TURNOVER_CR = 20.0  # ₹20 Crore minimum turnover
 
 SIGNAL_OPTIONS = [
     "🚀 STRONG BULL (PDH + 15m)",
@@ -315,6 +316,9 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
     prev_daily_vol = float(prev_vol_series.sum())
     daily_vol_pct = round(((daily_vol - prev_daily_vol) / prev_daily_vol) * 100, 2) if prev_daily_vol > 0 else 0.0
 
+    # Rupee value of daily traded volume in Crores (1 Crore = 1,00,00,000)
+    turnover_cr = round((ltp * daily_vol) / 1e7, 2)
+
     def window_vol_and_pct(bars_count: int):
         if len(vol_series) >= bars_count:
             curr_vol = float(vol_series.iloc[-bars_count:].sum())
@@ -337,6 +341,7 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
 
     return {
         "LTP": round(ltp, 2),
+        "Turnover (₹ Cr)": turnover_cr,
         "Signal": signal,
         "PDH Status": "Above PDH" if above_pdh else ("Below PDL" if below_pdl else "Inside"),
         "15m ORB Status": "Above 15m H" if above_orb else ("Below 15m L" if below_orb else "Inside"),
@@ -406,7 +411,7 @@ def build_sectors_df(sector_dict: dict, metrics_map: dict) -> pd.DataFrame:
         if m:
             sector_metrics = {
                 k: v for k, v in m.items()
-                if not k.endswith("Vol") and not k.endswith("Vol %")
+                if not k.endswith("Vol") and not k.endswith("Vol %") and k != "Turnover (₹ Cr)"
             }
             rows.append({
                 "Sector": name,
@@ -434,6 +439,25 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def build_high_turnover_df(entries: list, metrics_map: dict, min_turnover_cr: float) -> pd.DataFrame:
+    seen_symbols = set()
+    rows = []
+    for item in entries:
+        sym = item["symbol"]
+        if sym in seen_symbols:
+            continue
+        m = metrics_map.get(sym)
+        if m and m.get("Turnover (₹ Cr)", 0.0) >= min_turnover_cr:
+            seen_symbols.add(sym)
+            rows.append({
+                "Stock": sym,
+                "TV Chart": build_tradingview_url(sym),
+                "Sector": item["sector"],
+                **m,
+            })
+    return pd.DataFrame(rows)
+
+
 # ---------------------------------------------------------
 # 5. STYLING & TABLE RENDER HELPER (GREEN > 0, RED < 0)
 # ---------------------------------------------------------
@@ -443,6 +467,7 @@ PCT_COLS = [
 ]
 PRICE_COLS = ["LTP", "PDH", "PDL", "15m High", "15m Low"]
 VOL_COLS = ["Daily Vol", "5m Vol", "10m Vol", "15m Vol", "1h Vol", "4h Vol"]
+TURNOVER_COLS = ["Turnover (₹ Cr)"]
 
 
 def highlight_pos_neg(val):
@@ -451,6 +476,12 @@ def highlight_pos_neg(val):
             return "color: #00c853; font-weight: 600;"
         elif val < 0:
             return "color: #ff1744; font-weight: 600;"
+    return ""
+
+
+def highlight_turnover(val):
+    if isinstance(val, (int, float)) and val >= DEFAULT_MIN_TURNOVER_CR:
+        return "color: #00e676; font-weight: 700;"
     return ""
 
 
@@ -471,6 +502,7 @@ def render_scanner_table(df: pd.DataFrame, height: int = 600):
     present_price_cols = [c for c in PRICE_COLS if c in df.columns]
     present_vol_cols = [c for c in VOL_COLS if c in df.columns]
     present_pct_cols = [c for c in PCT_COLS if c in df.columns]
+    present_turnover_cols = [c for c in TURNOVER_COLS if c in df.columns]
     numeric_highlight_cols = present_price_cols + present_vol_cols + present_pct_cols
 
     format_dict = {}
@@ -480,10 +512,14 @@ def render_scanner_table(df: pd.DataFrame, height: int = 600):
         format_dict[c] = "{:,}"
     for c in present_pct_cols:
         format_dict[c] = "{:+.2f}%"
+    for c in present_turnover_cols:
+        format_dict[c] = "₹{:,.2f} Cr"
 
     styled = df.style
     if numeric_highlight_cols:
         styled = styled.map(highlight_pos_neg, subset=numeric_highlight_cols)
+    if present_turnover_cols:
+        styled = styled.map(highlight_turnover, subset=present_turnover_cols)
     if "Signal" in df.columns:
         styled = styled.map(highlight_signal, subset=["Signal"])
     if format_dict:
@@ -514,7 +550,7 @@ def apply_signal_filter(df: pd.DataFrame, filter_choice: str) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 6. HEADER & SINGLE BATCH FETCH ACROSS BOTH TABS
+# 6. HEADER & SINGLE BATCH FETCH ACROSS ALL TABS
 # ---------------------------------------------------------
 st.title("📊 Real-Time Sector & Stock Breakout Dashboard")
 st.caption(
@@ -534,9 +570,10 @@ all_unique_tickers = tuple(
 with st.spinner("Fetching live Yahoo Finance 5m & intraday data..."):
     metrics_map = fetch_batch_metrics(all_unique_tickers)
 
-tab1, tab2 = st.tabs([
+tab1, tab2, tab3 = st.tabs([
     "🌐 Tab 1: Sector Breakout Scanner",
     f"🎯 Tab 2: Custom Stock Scanner ({len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES})",
+    "💰 Tab 3: ₹20 Cr+ Volume Stocks",
 ])
 
 # ---------------------------------------------------------
@@ -570,7 +607,6 @@ with tab1:
 with tab2:
     st.subheader("Manage Custom Stocks & Sectors (Same Stock Allowed in Multiple Sectors)")
 
-    # Single Entry Form
     add_col1, add_col2, add_col3 = st.columns([2, 2, 1])
     with add_col1:
         inp_stock = st.text_input(
@@ -606,7 +642,6 @@ with tab2:
             st.success(f"Added **{norm_sym}** under sector **{clean_sec}**.")
             st.rerun()
 
-    # Manual Reset Bar
     r_col1, r_col2, r_col3 = st.columns([1.5, 1.5, 3])
     with r_col1:
         if st.button("↩️ Reset to Default List", use_container_width=True, key="btn_reset_default_stocks"):
@@ -621,7 +656,6 @@ with tab2:
             st.warning("Cleared all custom stock entries.")
             st.rerun()
 
-    # Bulk Paste Expander
     with st.expander("📥 Bulk Add Stocks (Paste `STOCK, SECTOR` One Per Line — Up to 700 Total)"):
         st.caption("Example:\n`INFY, IT Sector`\n`INFY, High Beta`\n`HDFCBANK, Banking`")
         bulk_text = st.text_area("Paste rows here:", height=120, key="bulk_stocks_area")
@@ -644,7 +678,6 @@ with tab2:
             st.success(f"Imported {added_count} stock-sector rows.")
             st.rerun()
 
-    # CSV / JSON Export & Import Expander
     with st.expander("💾 Export & Import Custom Stock List (CSV / JSON)"):
         ex_col1, ex_col2 = st.columns(2)
 
@@ -798,3 +831,58 @@ with tab2:
                 ]
                 save_custom_stocks(st.session_state.custom_stocks)
                 st.rerun()
+
+# ---------------------------------------------------------
+# 9. TAB 3: ₹20 CR+ DAILY VOLUME (LTP * DAILY VOL) SCANNER
+# ---------------------------------------------------------
+with tab3:
+    st.subheader("💰 High Rupee Turnover Stocks (`LTP × Daily Volume`)")
+
+    t3_ctrl1, t3_ctrl2, t3_ctrl3 = st.columns([2, 2, 2])
+    with t3_ctrl1:
+        min_turnover_cr = st.slider(
+            "Minimum Daily Turnover (₹ Crores):",
+            min_value=1.0,
+            max_value=500.0,
+            value=DEFAULT_MIN_TURNOVER_CR,
+            step=5.0,
+            key="tab3_min_turnover",
+        )
+    with t3_ctrl2:
+        t3_sig_filter = st.selectbox(
+            "Filter by Breakout / Signal:",
+            ["All Signals"] + SIGNAL_OPTIONS,
+            key="tab3_sig_filter",
+        )
+    with t3_ctrl3:
+        t3_search = st.text_input(
+            "Search Stock Symbol:",
+            placeholder="e.g., RELIANCE or TCS",
+            key="tab3_search",
+        )
+
+    turnover_df = build_high_turnover_df(
+        st.session_state.custom_stocks,
+        metrics_map,
+        min_turnover_cr=min_turnover_cr,
+    )
+
+    if turnover_df.empty:
+        st.info(
+            f"No stocks currently meet **₹{min_turnover_cr:,.2f} Cr+** daily turnover "
+            f"(`LTP × Daily Vol`). Add more stocks in Tab 2 or lower the threshold slider."
+        )
+    else:
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(f"Qualifying Stocks (≥ ₹{min_turnover_cr:g} Cr)", len(turnover_df))
+        m2.metric("Highest Turnover", f"₹{turnover_df['Turnover (₹ Cr)'].max():,.2f} Cr")
+        m3.metric("🚀 Dual Bullish", int(turnover_df["Signal"].str.contains("STRONG BULL").sum()))
+        m4.metric("🔻 Dual Bearish", int(turnover_df["Signal"].str.contains("STRONG BEAR").sum()))
+
+        view_t3 = apply_signal_filter(turnover_df, t3_sig_filter)
+        if t3_search.strip():
+            q3 = t3_search.strip().upper()
+            view_t3 = view_t3[view_t3["Stock"].str.upper().str.contains(q3, na=False)]
+
+        view_t3 = view_t3.sort_values(by="Turnover (₹ Cr)", ascending=False).reset_index(drop=True)
+        render_scanner_table(view_t3, height=550)
