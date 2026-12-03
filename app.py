@@ -474,6 +474,32 @@ def filter_custom_stocks_df(
     return out
 
 
+def render_custom_stock_filters(source_df: pd.DataFrame, key_prefix: str):
+    f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
+    with f_col1:
+        available_sectors = sorted(source_df["Sector"].unique().tolist())
+        selected_sectors = st.multiselect(
+            "Filter by Sector (select one or more; empty = all):",
+            available_sectors,
+            key=f"{key_prefix}_sec_filter",
+        )
+    with f_col2:
+        present_signals = [opt for opt in SIGNAL_OPTIONS if opt in source_df["Signal"].unique()]
+        signal_filter_choices = ["All Signals"] + present_signals
+        selected_signal = st.selectbox(
+            "Filter by Breakout / Signal:",
+            signal_filter_choices,
+            key=f"{key_prefix}_sig_filter",
+        )
+    with f_col3:
+        search_query = st.text_input(
+            "Search Stock Symbol:",
+            placeholder="e.g., RELIANCE",
+            key=f"{key_prefix}_search",
+        )
+    return filter_custom_stocks_df(source_df, selected_sectors, selected_signal, search_query)
+
+
 def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -> pd.DataFrame:
     if df.empty or sort_col not in df.columns:
         return df.reset_index(drop=True)
@@ -937,31 +963,7 @@ with tab2:
         sc3.metric("🟢 Above PDH", int((stock_df["PDH Status"] == "Above PDH").sum()))
         sc4.metric("🔴 Below PDL", int((stock_df["PDH Status"] == "Below PDL").sum()))
 
-        f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
-        with f_col1:
-            available_sectors = sorted(stock_df["Sector"].unique().tolist())
-            selected_sec_filters = st.multiselect(
-                "Filter by Sector (select one or more; empty = all):",
-                available_sectors,
-                key="tab2_sec_filter",
-            )
-        with f_col2:
-            present_signals = [opt for opt in SIGNAL_OPTIONS if opt in stock_df["Signal"].unique()]
-            signal_filter_choices = ["All Signals"] + present_signals
-            selected_sig_filter = st.selectbox(
-                "Filter by Breakout / Signal:",
-                signal_filter_choices,
-                key="tab2_sig_filter",
-            )
-        with f_col3:
-            search_stock = st.text_input("Search Stock Symbol:", placeholder="e.g., RELIANCE", key="tab2_search")
-
-        filtered_t2 = filter_custom_stocks_df(
-            stock_df,
-            selected_sectors=selected_sec_filters,
-            selected_signal=selected_sig_filter,
-            search_query=search_stock,
-        )
+        filtered_t2 = render_custom_stock_filters(stock_df, key_prefix="tab2")
 
         ordered_cols_present = [c for c in COMBINED_TF_ORDERED_COLS if c in filtered_t2.columns]
         combined_t2 = filtered_t2[ordered_cols_present]
@@ -1001,85 +1003,54 @@ with tab2:
                 st.rerun()
 
 # ---------------------------------------------------------
-# 9. TAB 3: CUSTOM STOCK TOP GAINERS & LOSERS
+# 9. TAB 3: CUSTOM STOCK TOP GAINERS & LOSERS (SEPARATE FILTERS)
 # ---------------------------------------------------------
 with tab3:
-    st.subheader("🏆 Custom Stocks — Top Gainers & Top Losers")
+    st.subheader("🏆 Custom Stocks — Top Gainers & Top Losers (Separate Filters)")
 
     if stock_df.empty:
         st.info("No custom stock data available yet. Add stocks or import a list in Tab 2.")
     else:
-        g_col1, g_col2, g_col3 = st.columns([2, 2, 2])
-        with g_col1:
-            available_sectors_t3 = sorted(stock_df["Sector"].unique().tolist())
-            selected_sec_filters_t3 = st.multiselect(
-                "Filter by Sector (select one or more; empty = all):",
-                available_sectors_t3,
-                key="tab3_sec_filter",
-            )
-        with g_col2:
-            present_signals_t3 = [opt for opt in SIGNAL_OPTIONS if opt in stock_df["Signal"].unique()]
-            signal_filter_choices_t3 = ["All Signals"] + present_signals_t3
-            selected_sig_filter_t3 = st.selectbox(
-                "Filter by Breakout / Signal:",
-                signal_filter_choices_t3,
-                key="tab3_sig_filter",
-            )
-        with g_col3:
-            search_stock_t3 = st.text_input("Search Stock Symbol:", placeholder="e.g., RELIANCE", key="tab3_search")
+        ordered_t3_cols = [c for c in COMBINED_TF_ORDERED_COLS if c in stock_df.columns]
+        rank_metric_choices = [c for c in PCT_COLS + VOL_PCT_COLS if c in stock_df.columns]
 
-        filtered_t3 = filter_custom_stocks_df(
-            stock_df,
-            selected_sectors=selected_sec_filters_t3,
-            selected_signal=selected_sig_filter_t3,
-            search_query=search_stock_t3,
-        )
+        # --- Independent Top Gainers Filter & Table ---
+        st.markdown("### 📈 Top Gainers")
+        filtered_gainers_pool = render_custom_stock_filters(stock_df, key_prefix="tab3_gainers_filter")
 
-        if filtered_t3.empty:
-            st.info("No custom stocks match the selected filters.")
+        if filtered_gainers_pool.empty:
+            st.info("No custom stocks match the Top Gainers filters.")
         else:
-            m_col1, m_col2 = st.columns([3, 2])
-            rank_metric_choices = [c for c in PCT_COLS + VOL_PCT_COLS if c in filtered_t3.columns]
-            with m_col1:
-                rank_metric = st.selectbox(
-                    "Rank Gainers & Losers By:",
+            gm_col1, gm_col2 = st.columns([3, 2])
+            with gm_col1:
+                gainer_metric = st.selectbox(
+                    "Rank Top Gainers By:",
                     options=rank_metric_choices,
                     index=0,
-                    key="tab3_rank_metric",
+                    key="tab3_gainer_metric",
                 )
-            with m_col2:
-                max_rows = max(1, len(filtered_t3))
-                top_n = st.slider(
-                    "Top N Gainers / Losers:",
+            with gm_col2:
+                max_g_rows = max(1, len(filtered_gainers_pool))
+                top_g_n = st.slider(
+                    "Top N Gainers:",
                     min_value=1,
-                    max_value=min(50, max_rows),
-                    value=min(10, max_rows),
+                    max_value=min(50, max_g_rows),
+                    value=min(10, max_g_rows),
                     step=1,
-                    key="tab3_top_n",
+                    key="tab3_top_g_n",
                 )
 
-            ordered_t3_cols = [c for c in COMBINED_TF_ORDERED_COLS if c in filtered_t3.columns]
-            base_t3 = filtered_t3[ordered_t3_cols]
-
+            base_g = filtered_gainers_pool[ordered_t3_cols]
             gainers_df = (
-                base_t3.assign(_rank=pd.to_numeric(base_t3[rank_metric], errors="coerce").fillna(float("-inf")))
+                base_g.assign(_rank=pd.to_numeric(base_g[gainer_metric], errors="coerce").fillna(float("-inf")))
                 .sort_values(by="_rank", ascending=False, kind="mergesort")
                 .drop(columns=["_rank"])
-                .head(top_n)
+                .head(top_g_n)
                 .reset_index(drop=True)
             )
-            losers_df = (
-                base_t3.assign(_rank=pd.to_numeric(base_t3[rank_metric], errors="coerce").fillna(float("inf")))
-                .sort_values(by="_rank", ascending=True, kind="mergesort")
-                .drop(columns=["_rank"])
-                .head(top_n)
-                .reset_index(drop=True)
-            )
-
-            st.markdown(f"### 📈 Top {len(gainers_df)} Gainers ({rank_metric})")
             sort_g_col, asc_g = render_sort_controls(
                 columns=list(gainers_df.columns),
-                default_col=rank_metric,
+                default_col=gainer_metric,
                 key_prefix="tab3_gainers",
             )
             gainers_sorted = sort_dataframe_by_column(gainers_df, sort_g_col, asc_g)
@@ -1091,11 +1062,45 @@ with tab3:
                 table_key="tab3_gainers_table",
             )
 
-            st.divider()
-            st.markdown(f"### 📉 Top {len(losers_df)} Losers ({rank_metric})")
+        st.divider()
+
+        # --- Independent Top Losers Filter & Table ---
+        st.markdown("### 📉 Top Losers")
+        filtered_losers_pool = render_custom_stock_filters(stock_df, key_prefix="tab3_losers_filter")
+
+        if filtered_losers_pool.empty:
+            st.info("No custom stocks match the Top Losers filters.")
+        else:
+            lm_col1, lm_col2 = st.columns([3, 2])
+            with lm_col1:
+                loser_metric = st.selectbox(
+                    "Rank Top Losers By:",
+                    options=rank_metric_choices,
+                    index=0,
+                    key="tab3_loser_metric",
+                )
+            with lm_col2:
+                max_l_rows = max(1, len(filtered_losers_pool))
+                top_l_n = st.slider(
+                    "Top N Losers:",
+                    min_value=1,
+                    max_value=min(50, max_l_rows),
+                    value=min(10, max_l_rows),
+                    step=1,
+                    key="tab3_top_l_n",
+                )
+
+            base_l = filtered_losers_pool[ordered_t3_cols]
+            losers_df = (
+                base_l.assign(_rank=pd.to_numeric(base_l[loser_metric], errors="coerce").fillna(float("inf")))
+                .sort_values(by="_rank", ascending=True, kind="mergesort")
+                .drop(columns=["_rank"])
+                .head(top_l_n)
+                .reset_index(drop=True)
+            )
             sort_l_col, asc_l = render_sort_controls(
                 columns=list(losers_df.columns),
-                default_col=rank_metric,
+                default_col=loser_metric,
                 key_prefix="tab3_losers",
             )
             losers_sorted = sort_dataframe_by_column(losers_df, sort_l_col, asc_l)
