@@ -430,6 +430,41 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def build_movers_pool_df(sector_dict: dict, custom_entries: list, metrics_map: dict) -> pd.DataFrame:
+    rows = []
+    seen_custom_pairs = set()
+
+    for name, ticker in sector_dict.items():
+        m = metrics_map.get(ticker)
+        if m:
+            rows.append({
+                "Name": name,
+                "TC Chart": build_tradingcharts_url(ticker, display_label=name, is_sector=True),
+                "Category": f"Sector ({ticker})",
+                "Type": "Sector",
+                **m,
+            })
+
+    for item in custom_entries:
+        sym = item["symbol"]
+        sec = item["sector"]
+        pair_key = (sym, sec)
+        if pair_key in seen_custom_pairs:
+            continue
+        seen_custom_pairs.add(pair_key)
+        m = metrics_map.get(sym)
+        if m:
+            rows.append({
+                "Name": sym,
+                "TC Chart": build_tradingcharts_url(sym, display_label=sym, is_sector=False),
+                "Category": sec,
+                "Type": "Stock",
+                **m,
+            })
+
+    return pd.DataFrame(rows)
+
+
 # ---------------------------------------------------------
 # 5. FROZEN-COLUMN TABLE RENDERER & SORTING CONTROLS
 # ---------------------------------------------------------
@@ -452,6 +487,12 @@ SECTOR_ORDERED_COLS = (
     ["Sector", "TC Chart", "Ticker", "Signal"]
     + PCT_COLS
     + ["LTP", "PDH Status", "15m ORB Status", "PDH", "PDL", "15m High", "15m Low"]
+)
+
+MOVERS_ORDERED_COLS = (
+    ["Name", "TC Chart", "Category", "Signal"]
+    + PCT_COLS
+    + ["LTP", "Daily Vol", "Daily Vol %", "PDH Status", "15m ORB Status"]
 )
 
 FROZEN_COL_WIDTHS = [190, 130, 165]
@@ -480,9 +521,10 @@ def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -
     ).reset_index(drop=True)
 
 
-def render_sort_controls(columns: list[str], default_col: str, key_prefix: str):
+def render_sort_controls(columns: list[str], default_col: str, key_prefix: str, default_ascending: bool = False):
     s_col1, s_col2 = st.columns([3, 2])
     default_idx = columns.index(default_col) if default_col in columns else 0
+    order_options = ["Ascending", "Descending"] if default_ascending else ["Descending", "Ascending"]
     with s_col1:
         selected_sort_col = st.selectbox(
             "Sort Table by Column:",
@@ -493,7 +535,7 @@ def render_sort_controls(columns: list[str], default_col: str, key_prefix: str):
     with s_col2:
         selected_order = st.radio(
             "Sort Order:",
-            ["Descending", "Ascending"],
+            order_options,
             horizontal=True,
             key=f"{key_prefix}_sort_order",
         )
@@ -672,7 +714,7 @@ def apply_signal_filter(df: pd.DataFrame, filter_choice: str) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 6. HEADER & SINGLE BATCH FETCH ACROSS BOTH TABS
+# 6. HEADER & SINGLE BATCH FETCH ACROSS ALL TABS
 # ---------------------------------------------------------
 st.title("📊 Real-Time Sector & Stock Breakout Dashboard")
 st.caption(
@@ -692,9 +734,10 @@ all_unique_tickers = tuple(
 with st.spinner("Fetching live Yahoo Finance 5m & intraday data..."):
     metrics_map = fetch_batch_metrics(all_unique_tickers)
 
-tab1, tab2 = st.tabs([
+tab1, tab2, tab3 = st.tabs([
     "🌐 Tab 1: Sector Breakout Scanner",
     f"🎯 Tab 2: Custom Stock Scanner ({len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES})",
+    "🏆 Tab 3: Top Gainers & Losers",
 ])
 
 # ---------------------------------------------------------
@@ -983,3 +1026,96 @@ with tab2:
                 ]
                 save_custom_stocks(st.session_state.custom_stocks)
                 st.rerun()
+
+# ---------------------------------------------------------
+# 9. TAB 3: TOP GAINERS & LOSERS
+# ---------------------------------------------------------
+with tab3:
+    movers_pool = build_movers_pool_df(
+        st.session_state.sectors,
+        st.session_state.custom_stocks,
+        metrics_map,
+    )
+
+    if movers_pool.empty:
+        st.warning("No market data available yet to rank gainers and losers.")
+    else:
+        m_col1, m_col2, m_col3 = st.columns([2, 2, 1.5])
+        with m_col1:
+            universe_choice = st.selectbox(
+                "Universe:",
+                ["All Tracked (Sectors + Stocks)", "Custom Stocks Only", "Sectors Only"],
+                key="tab3_universe",
+            )
+        with m_col2:
+            tf_choice = st.selectbox(
+                "Ranking Timeframe:",
+                PCT_COLS,
+                index=0,
+                key="tab3_timeframe",
+            )
+        with m_col3:
+            top_n = st.selectbox(
+                "Top N Each:",
+                [5, 10, 15, 25, 50],
+                index=1,
+                key="tab3_top_n",
+            )
+
+        pool_filtered = movers_pool.copy()
+        if universe_choice == "Custom Stocks Only":
+            pool_filtered = pool_filtered[pool_filtered["Type"] == "Stock"]
+        elif universe_choice == "Sectors Only":
+            pool_filtered = pool_filtered[pool_filtered["Type"] == "Sector"]
+
+        movers_cols = [c for c in MOVERS_ORDERED_COLS if c in pool_filtered.columns]
+        pool_filtered = pool_filtered[movers_cols]
+
+        g_col1, g_col2 = st.metric_col1, st.metric_col2 = st.columns(2)
+        gainers_raw = sort_dataframe_by_column(pool_filtered, tf_choice, ascending=False).head(top_n)
+        losers_raw = sort_dataframe_by_column(pool_filtered, tf_choice, ascending=True).head(top_n)
+
+        top_gainer_val = f"{float(gainers_raw[tf_choice].iloc[0]):+.2f}%" if not gainers_raw.empty else "N/A"
+        top_gainer_name = str(gainers_raw["Name"].iloc[0]) if not gainers_raw.empty else "-"
+        top_loser_val = f"{float(losers_raw[tf_choice].iloc[0]):+.2f}%" if not losers_raw.empty else "N/A"
+        top_loser_name = str(losers_raw["Name"].iloc[0]) if not losers_raw.empty else "-"
+
+        m_sum1, m_sum2, m_sum3, m_sum4 = st.columns(4)
+        m_sum1.metric("🟢 Advancers", int((pool_filtered[tf_choice] > 0).sum()))
+        m_sum2.metric("🔴 Decliners", int((pool_filtered[tf_choice] < 0).sum()))
+        m_sum3.metric(f"🏆 Top Gainer ({tf_choice})", top_gainer_val, top_gainer_name)
+        m_sum4.metric(f"📉 Top Loser ({tf_choice})", top_loser_val, top_loser_name)
+
+        st.divider()
+        st.subheader(f"🟢 Top {top_n} Gainers ({tf_choice})")
+        g_sort_col, g_asc = render_sort_controls(
+            columns=list(gainers_raw.columns),
+            default_col=tf_choice,
+            key_prefix="tab3_gainers",
+            default_ascending=False,
+        )
+        gainers_view = sort_dataframe_by_column(gainers_raw, g_sort_col, g_asc)
+        render_scanner_table(
+            gainers_view,
+            height=380,
+            include_pct_cols=True,
+            include_volume_cols=True,
+            table_key="tab3_gainers_table",
+        )
+
+        st.divider()
+        st.subheader(f"🔴 Top {top_n} Losers ({tf_choice})")
+        l_sort_col, l_asc = render_sort_controls(
+            columns=list(losers_raw.columns),
+            default_col=tf_choice,
+            key_prefix="tab3_losers",
+            default_ascending=True,
+        )
+        losers_view = sort_dataframe_by_column(losers_raw, l_sort_col, l_asc)
+        render_scanner_table(
+            losers_view,
+            height=380,
+            include_pct_cols=True,
+            include_volume_cols=True,
+            table_key="tab3_losers_table",
+        )
