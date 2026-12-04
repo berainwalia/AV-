@@ -500,6 +500,24 @@ def render_custom_stock_filters(source_df: pd.DataFrame, key_prefix: str):
     return filter_custom_stocks_df(source_df, selected_sectors, selected_signal, search_query)
 
 
+def render_top_n_control(max_rows: int, default_n: int, label: str, key: str) -> int:
+    if max_rows <= 1:
+        st.caption(f"{label} Showing **1** matching stock.")
+        return 1
+    upper_bound = min(50, int(max_rows))
+    safe_default = max(1, min(int(default_n), upper_bound))
+    return int(
+        st.slider(
+            label,
+            min_value=1,
+            max_value=upper_bound,
+            value=safe_default,
+            step=1,
+            key=key,
+        )
+    )
+
+
 def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -> pd.DataFrame:
     if df.empty or sort_col not in df.columns:
         return df.reset_index(drop=True)
@@ -1030,13 +1048,10 @@ with tab3:
                     key="tab3_gainer_metric",
                 )
             with gm_col2:
-                max_g_rows = max(1, len(filtered_gainers_pool))
-                top_g_n = st.slider(
-                    "Top N Gainers:",
-                    min_value=1,
-                    max_value=min(50, max_g_rows),
-                    value=min(10, max_g_rows),
-                    step=1,
+                top_g_n = render_top_n_control(
+                    max_rows=len(filtered_gainers_pool),
+                    default_n=10,
+                    label="Top N Gainers:",
                     key="tab3_top_g_n",
                 )
 
@@ -1080,13 +1095,10 @@ with tab3:
                     key="tab3_loser_metric",
                 )
             with lm_col2:
-                max_l_rows = max(1, len(filtered_losers_pool))
-                top_l_n = st.slider(
-                    "Top N Losers:",
-                    min_value=1,
-                    max_value=min(50, max_l_rows),
-                    value=min(10, max_l_rows),
-                    step=1,
+                top_l_n = render_top_n_control(
+                    max_rows=len(filtered_losers_pool),
+                    default_n=10,
+                    label="Top N Losers:",
                     key="tab3_top_l_n",
                 )
 
