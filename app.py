@@ -39,10 +39,6 @@ SIGNAL_OPTIONS = [
     "⚪ Inside Range",
 ]
 
-STRONG_BULL_SIGNAL = SIGNAL_OPTIONS[0]
-STRONG_BEAR_SIGNAL = SIGNAL_OPTIONS[1]
-MIN_TOP_RESULTS = 15
-
 DEFAULT_SECTORS = {
     "NIFTY 50": "^NSEI",
     "NIFTY CEMENT": "NIFTY_CEMENT.NS",
@@ -75,6 +71,9 @@ DEFAULT_SECTORS = {
     "NIFTY TRANS & LOG": "NIFTY_TRANS_LOGIS.NS",
 }
 
+# Exact TradingCharts terminal query values (after `?symbol=`), e.g.:
+# Metal sector -> "NSEI31:NIFTY METAL"  => https://tradingcharts.co/terminal?symbol=NSEI31%3ANIFTY+METAL
+# BPCL stock   -> "NSEE526:BPCL"        => https://tradingcharts.co/terminal?symbol=NSEE526%3ABPCL
 TC_SYMBOL_OVERRIDES = {
     "^CNXMETAL": "NSEI31:NIFTY METAL",
     "NIFTY METAL": "NSEI31:NIFTY METAL",
@@ -475,11 +474,7 @@ def filter_custom_stocks_df(
     return out
 
 
-def render_custom_stock_filters(
-    source_df: pd.DataFrame,
-    key_prefix: str,
-    fixed_signal: str | None = None,
-):
+def render_custom_stock_filters(source_df: pd.DataFrame, key_prefix: str):
     f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
     with f_col1:
         available_sectors = sorted(source_df["Sector"].unique().tolist())
@@ -489,22 +484,13 @@ def render_custom_stock_filters(
             key=f"{key_prefix}_sec_filter",
         )
     with f_col2:
-        if fixed_signal:
-            st.text_input(
-                "Breakout / Signal (Fixed):",
-                value=fixed_signal,
-                disabled=True,
-                key=f"{key_prefix}_fixed_sig_display",
-            )
-            selected_signal = fixed_signal
-        else:
-            present_signals = [opt for opt in SIGNAL_OPTIONS if opt in source_df["Signal"].unique()]
-            signal_filter_choices = ["All Signals"] + present_signals
-            selected_signal = st.selectbox(
-                "Filter by Breakout / Signal:",
-                signal_filter_choices,
-                key=f"{key_prefix}_sig_filter",
-            )
+        present_signals = [opt for opt in SIGNAL_OPTIONS if opt in source_df["Signal"].unique()]
+        signal_filter_choices = ["All Signals"] + present_signals
+        selected_signal = st.selectbox(
+            "Filter by Breakout / Signal:",
+            signal_filter_choices,
+            key=f"{key_prefix}_sig_filter",
+        )
     with f_col3:
         search_query = st.text_input(
             "Search Stock Symbol:",
@@ -512,28 +498,6 @@ def render_custom_stock_filters(
             key=f"{key_prefix}_search",
         )
     return filter_custom_stocks_df(source_df, selected_sectors, selected_signal, search_query)
-
-
-def select_top_n_count(total_rows: int, key_prefix: str, min_desired: int = MIN_TOP_RESULTS) -> int:
-    """Safely returns a display count of at least min_desired when enough rows exist."""
-    if total_rows <= 0:
-        return 0
-    if total_rows == 1:
-        return 1
-    lower_bound = min(min_desired, total_rows)
-    upper_bound = max(lower_bound, min(100, total_rows))
-    if lower_bound >= upper_bound:
-        return total_rows
-    return int(
-        st.slider(
-            f"Number of Results (Min {lower_bound}):",
-            min_value=lower_bound,
-            max_value=upper_bound,
-            value=lower_bound,
-            step=1,
-            key=f"{key_prefix}_top_n",
-        )
-    )
 
 
 def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -> pd.DataFrame:
@@ -1039,10 +1003,10 @@ with tab2:
                 st.rerun()
 
 # ---------------------------------------------------------
-# 9. TAB 3: CUSTOM STOCK TOP GAINERS & LOSERS
+# 9. TAB 3: CUSTOM STOCK TOP GAINERS & LOSERS (SEPARATE FILTERS)
 # ---------------------------------------------------------
 with tab3:
-    st.subheader(f"🏆 Custom Stocks — Top Gainers & Top Losers (Min {MIN_TOP_RESULTS} Results)")
+    st.subheader("🏆 Custom Stocks — Top Gainers & Top Losers (Separate Filters)")
 
     if stock_df.empty:
         st.info("No custom stock data available yet. Add stocks or import a list in Tab 2.")
@@ -1050,16 +1014,12 @@ with tab3:
         ordered_t3_cols = [c for c in COMBINED_TF_ORDERED_COLS if c in stock_df.columns]
         rank_metric_choices = [c for c in PCT_COLS + VOL_PCT_COLS if c in stock_df.columns]
 
-        # --- Top Gainers (Fixed: STRONG BULL) ---
-        st.markdown(f"### 📈 Top Gainers — Fixed Signal: `{STRONG_BULL_SIGNAL}`")
-        filtered_gainers_pool = render_custom_stock_filters(
-            stock_df,
-            key_prefix="tab3_gainers_filter",
-            fixed_signal=STRONG_BULL_SIGNAL,
-        )
+        # --- Independent Top Gainers Filter & Table ---
+        st.markdown("### 📈 Top Gainers")
+        filtered_gainers_pool = render_custom_stock_filters(stock_df, key_prefix="tab3_gainers_filter")
 
         if filtered_gainers_pool.empty:
-            st.info(f"No {STRONG_BULL_SIGNAL} stocks match the selected sector/symbol filter.")
+            st.info("No custom stocks match the Top Gainers filters.")
         else:
             gm_col1, gm_col2 = st.columns([3, 2])
             with gm_col1:
@@ -1070,10 +1030,14 @@ with tab3:
                     key="tab3_gainer_metric",
                 )
             with gm_col2:
-                top_g_n = select_top_n_count(
-                    total_rows=len(filtered_gainers_pool),
-                    key_prefix="tab3_gainers",
-                    min_desired=MIN_TOP_RESULTS,
+                max_g_rows = max(1, len(filtered_gainers_pool))
+                top_g_n = st.slider(
+                    "Top N Gainers:",
+                    min_value=1,
+                    max_value=min(50, max_g_rows),
+                    value=min(10, max_g_rows),
+                    step=1,
+                    key="tab3_top_g_n",
                 )
 
             base_g = filtered_gainers_pool[ordered_t3_cols]
@@ -1092,7 +1056,7 @@ with tab3:
             gainers_sorted = sort_dataframe_by_column(gainers_df, sort_g_col, asc_g)
             render_scanner_table(
                 gainers_sorted,
-                height=420,
+                height=380,
                 include_pct_cols=True,
                 include_volume_cols=True,
                 table_key="tab3_gainers_table",
@@ -1100,16 +1064,12 @@ with tab3:
 
         st.divider()
 
-        # --- Top Losers (Fixed: STRONG BEAR) ---
-        st.markdown(f"### 📉 Top Losers — Fixed Signal: `{STRONG_BEAR_SIGNAL}`")
-        filtered_losers_pool = render_custom_stock_filters(
-            stock_df,
-            key_prefix="tab3_losers_filter",
-            fixed_signal=STRONG_BEAR_SIGNAL,
-        )
+        # --- Independent Top Losers Filter & Table ---
+        st.markdown("### 📉 Top Losers")
+        filtered_losers_pool = render_custom_stock_filters(stock_df, key_prefix="tab3_losers_filter")
 
         if filtered_losers_pool.empty:
-            st.info(f"No {STRONG_BEAR_SIGNAL} stocks match the selected sector/symbol filter.")
+            st.info("No custom stocks match the Top Losers filters.")
         else:
             lm_col1, lm_col2 = st.columns([3, 2])
             with lm_col1:
@@ -1120,10 +1080,14 @@ with tab3:
                     key="tab3_loser_metric",
                 )
             with lm_col2:
-                top_l_n = select_top_n_count(
-                    total_rows=len(filtered_losers_pool),
-                    key_prefix="tab3_losers",
-                    min_desired=MIN_TOP_RESULTS,
+                max_l_rows = max(1, len(filtered_losers_pool))
+                top_l_n = st.slider(
+                    "Top N Losers:",
+                    min_value=1,
+                    max_value=min(50, max_l_rows),
+                    value=min(10, max_l_rows),
+                    step=1,
+                    key="tab3_top_l_n",
                 )
 
             base_l = filtered_losers_pool[ordered_t3_cols]
@@ -1142,7 +1106,7 @@ with tab3:
             losers_sorted = sort_dataframe_by_column(losers_df, sort_l_col, asc_l)
             render_scanner_table(
                 losers_sorted,
-                height=420,
+                height=380,
                 include_pct_cols=True,
                 include_volume_cols=True,
                 table_key="tab3_losers_table",
