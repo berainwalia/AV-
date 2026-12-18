@@ -30,13 +30,13 @@ TC_TERMINAL_BASE = "https://tradingcharts.co/terminal?symbol="
 TIMEFRAMES = ["Daily", "5m", "10m", "15m", "30m", "1h", "4h"]
 
 SIGNAL_OPTIONS = [
-    "STRONG BULL (PDH + 15m)",
-    "STRONG BEAR (PDL + 15m)",
-    "Crossed PDH",
-    "Crossed PDL",
-    "Crossed 15m High",
-    "Crossed 15m Low",
-    "Inside Range",
+    "🚀 STRONG BULL (PDH + 15m)",
+    "🔻 STRONG BEAR (PDL + 15m)",
+    "🟢 Crossed PDH",
+    "🔴 Crossed PDL",
+    "🟩 Crossed 15m High",
+    "🟥 Crossed 15m Low",
+    "⚪ Inside Range",
 ]
 
 DEFAULT_SECTORS = {
@@ -672,7 +672,11 @@ def render_scanner_table(
             if idx < 3
             else "min-width: 115px;"
         )
-        th_cells.append(f'<th style="{w_style}">{html.escape(str(col))}</th>')
+        safe_col = html.escape(str(col))
+        th_cells.append(
+            f'<th data-col-idx="{idx}" style="{w_style}" title="Click to sort by {safe_col}">'
+            f'<span class="th-label">{safe_col}</span> <span class="sort-ind">⇅</span></th>'
+        )
 
     body_rows = []
     for _, row in df.iterrows():
@@ -710,6 +714,16 @@ def render_scanner_table(
             white-space: nowrap;
             z-index: 3;
             text-align: left;
+            cursor: pointer;
+            user-select: none;
+        }}
+        #{table_key} thead th:hover {{
+            background-color: #334155;
+        }}
+        #{table_key} thead th .sort-ind {{
+            font-size: 0.75rem;
+            opacity: 0.75;
+            margin-left: 4px;
         }}
         #{table_key} tbody td {{
             padding: 7px 10px;
@@ -733,6 +747,59 @@ def render_scanner_table(
             <tbody>{"".join(body_rows)}</tbody>
         </table>
     </div>
+    <script>
+        (function() {{
+            const table = document.getElementById("{table_key}");
+            if (!table || table.dataset.sortBound === "1") return;
+            table.dataset.sortBound = "1";
+
+            function parseCellValue(cell) {{
+                const link = cell.querySelector("a");
+                const raw = (link ? link.href : cell.textContent || "").trim();
+                if (!raw) return {{ isNum: false, val: "" }};
+                const cleaned = raw.replace(/%/g, "").replace(/,/g, "").replace(/^\\+/, "").trim();
+                if (/^[+-]?\\d+(\\.\\d+)?$/.test(cleaned)) {{
+                    return {{ isNum: true, val: parseFloat(cleaned) }};
+                }}
+                return {{ isNum: false, val: raw.toLowerCase() }};
+            }}
+
+            const headers = table.querySelectorAll("thead th");
+            headers.forEach((th, colIdx) => {{
+                th.addEventListener("click", () => {{
+                    const tbody = table.querySelector("tbody");
+                    if (!tbody) return;
+                    const currentDir = th.dataset.sortDir;
+                    const nextAsc = currentDir === "desc" ? true : false;
+
+                    headers.forEach((h) => {{
+                        delete h.dataset.sortDir;
+                        const ind = h.querySelector(".sort-ind");
+                        if (ind) ind.textContent = "⇅";
+                    }});
+
+                    th.dataset.sortDir = nextAsc ? "asc" : "desc";
+                    const ind = th.querySelector(".sort-ind");
+                    if (ind) ind.textContent = nextAsc ? "▲" : "▼";
+
+                    const rows = Array.from(tbody.querySelectorAll("tr"));
+                    rows.sort((a, b) => {{
+                        const ca = parseCellValue(a.children[colIdx]);
+                        const cb = parseCellValue(b.children[colIdx]);
+                        let cmp = 0;
+                        if (ca.isNum && cb.isNum) {{
+                            cmp = ca.val - cb.val;
+                        }} else {{
+                            cmp = String(ca.val).localeCompare(String(cb.val));
+                        }}
+                        return nextAsc ? cmp : -cmp;
+                    }});
+
+                    rows.forEach((r) => tbody.appendChild(r));
+                }});
+            }});
+        }})();
+    </script>
     """
     st.markdown(table_html, unsafe_allow_html=True)
 
@@ -767,9 +834,9 @@ with st.spinner("Fetching live Yahoo Finance 5m & intraday data..."):
     metrics_map = fetch_batch_metrics(all_unique_tickers)
 
 tab1, tab2, tab3 = st.tabs([
-    "Tab 1: Sector Breakout Scanner",
-    f"Tab 2: Custom Stock Scanner ({len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES})",
-    "Tab 3: Top Gainers & Losers",
+    "🌐 Tab 1: Sector Breakout Scanner",
+    f"🎯 Tab 2: Custom Stock Scanner ({len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES})",
+    "🏆 Tab 3: Top Gainers & Losers",
 ])
 
 
@@ -782,10 +849,10 @@ with tab1:
         st.warning("⚠️ No sector data available right now. Check ticker symbols or market hours.")
     else:
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Dual Bullish (PDH + 15m H)", int(sector_df["Signal"].str.contains("STRONG BULL").sum()))
-        c2.metric("Dual Bearish (PDL + 15m L)", int(sector_df["Signal"].str.contains("STRONG BEAR").sum()))
-        c3.metric("Above Prev Day High", int((sector_df["PDH Status"] == "Above PDH").sum()))
-        c4.metric("Below Prev Day Low", int((sector_df["PDH Status"] == "Below PDL").sum()))
+        c1.metric("🚀 Dual Bullish (PDH + 15m H)", int(sector_df["Signal"].str.contains("STRONG BULL").sum()))
+        c2.metric("🔻 Dual Bearish (PDL + 15m L)", int(sector_df["Signal"].str.contains("STRONG BEAR").sum()))
+        c3.metric("🟢 Above Prev Day High", int((sector_df["PDH Status"] == "Above PDH").sum()))
+        c4.metric("🔴 Below Prev Day Low", int((sector_df["PDH Status"] == "Below PDL").sum()))
 
         t1_filter = st.radio(
             "Filter Sectors by Signal:",
@@ -989,16 +1056,16 @@ with tab2:
         st.info("No custom stock data displayed yet. Add stocks above or import a CSV/JSON file.")
     else:
         sc1, sc2, sc3, sc4 = st.columns(4)
-        sc1.metric("Dual Bullish", int(stock_df["Signal"].str.contains("STRONG BULL").sum()))
-        sc2.metric("Dual Bearish", int(stock_df["Signal"].str.contains("STRONG BEAR").sum()))
-        sc3.metric("Above PDH", int((stock_df["PDH Status"] == "Above PDH").sum()))
-        sc4.metric("Below PDL", int((stock_df["PDH Status"] == "Below PDL").sum()))
+        sc1.metric("🚀 Dual Bullish", int(stock_df["Signal"].str.contains("STRONG BULL").sum()))
+        sc2.metric("🔻 Dual Bearish", int(stock_df["Signal"].str.contains("STRONG BEAR").sum()))
+        sc3.metric("🟢 Above PDH", int((stock_df["PDH Status"] == "Above PDH").sum()))
+        sc4.metric("🔴 Below PDL", int((stock_df["PDH Status"] == "Below PDL").sum()))
 
         filtered_t2 = render_custom_stock_filters(stock_df, key_prefix="tab2")
         ordered_cols_present = [c for c in COMBINED_TF_ORDERED_COLS if c in filtered_t2.columns]
         combined_t2 = filtered_t2[ordered_cols_present]
 
-        st.subheader("Combined Breakout, Price % & Volume Scanner (First 3 Columns Frozen)")
+        st.subheader("Combined Breakout, Price % & Volume Scanner (First 3 Columns Frozen, Click Any Header to Sort)")
         sort_col_t2, asc_t2 = render_sort_controls(
             columns=list(combined_t2.columns),
             default_col="Daily %",
