@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 import pandas as pd
 import pytz
 import streamlit as st
+import streamlit.components.v1 as components
 import yfinance as yf
 from streamlit_autorefresh import st_autorefresh
 
@@ -579,7 +580,7 @@ def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
         safe_url = html.escape(str(val), quote=True)
         link_html = (
             f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer" '
-            f'style="color:#2563eb;text-decoration:none;font-weight:600;">Open Chart ↗</a>'
+            f'style="color:#60a5fa;text-decoration:none;font-weight:600;">Open Chart ↗</a>'
         )
         return link_html, ""
 
@@ -595,9 +596,9 @@ def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
             style = ""
             if col_name in color_signed_cols:
                 if num > 0:
-                    style = "color:#16a34a;font-weight:600;"
+                    style = "color:#4ade80;font-weight:600;"
                 elif num < 0:
-                    style = "color:#dc2626;font-weight:600;"
+                    style = "color:#f87171;font-weight:600;"
             return f"{num:+.2f}%", style
         except (TypeError, ValueError):
             return html.escape(str(val)), ""
@@ -687,121 +688,133 @@ def render_scanner_table(
             td_cells.append(f'<td style="text-align:{align};{extra_style}">{cell_text}</td>')
         body_rows.append(f"<tr>{''.join(td_cells)}</tr>")
 
-    table_html = f"""
-    <style>
-        #{table_key}_wrap {{
-            max-height: {height}px;
-            overflow: auto;
-            border: 1px solid #334155;
-            border-radius: 8px;
-            background-color: #0f172a;
-        }}
-        #{table_key} {{
-            border-collapse: separate;
-            border-spacing: 0;
-            width: max-content;
-            min-width: 100%;
-            font-size: 0.85rem;
-            color: #f8fafc;
-        }}
-        #{table_key} thead th {{
-            position: sticky;
-            top: 0;
-            background-color: #1e293b;
-            color: #f8fafc;
-            padding: 8px 10px;
-            border-bottom: 1px solid #475569;
-            white-space: nowrap;
-            z-index: 3;
-            text-align: left;
-            cursor: pointer;
-            user-select: none;
-        }}
-        #{table_key} thead th:hover {{
-            background-color: #334155;
-        }}
-        #{table_key} thead th .sort-ind {{
-            font-size: 0.75rem;
-            opacity: 0.75;
-            margin-left: 4px;
-        }}
-        #{table_key} tbody td {{
-            padding: 7px 10px;
-            border-bottom: 1px solid #1e293b;
-            white-space: nowrap;
-            background-color: #0f172a;
-        }}
-        #{table_key} tbody tr:hover td {{
-            background-color: #172554;
-        }}
-        {"".join(sticky_rules)}
-        #{table_key} tbody tr:hover td:nth-child(1),
-        #{table_key} tbody tr:hover td:nth-child(2),
-        #{table_key} tbody tr:hover td:nth-child(3) {{
-            background-color: #172554;
-        }}
-    </style>
-    <div id="{table_key}_wrap">
-        <table id="{table_key}">
-            <thead><tr>{''.join(th_cells)}</tr></thead>
-            <tbody>{"".join(body_rows)}</tbody>
-        </table>
-    </div>
-    <script>
-        (function() {{
-            const table = document.getElementById("{table_key}");
-            if (!table || table.dataset.sortBound === "1") return;
-            table.dataset.sortBound = "1";
+    doc_html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+    body {{
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }}
+    #{table_key}_wrap {{
+        max-height: {height - 12}px;
+        overflow: auto;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        background-color: #0f172a;
+    }}
+    #{table_key} {{
+        border-collapse: separate;
+        border-spacing: 0;
+        width: max-content;
+        min-width: 100%;
+        font-size: 0.85rem;
+        color: #f8fafc;
+    }}
+    #{table_key} thead th {{
+        position: sticky;
+        top: 0;
+        background-color: #1e293b;
+        color: #f8fafc;
+        padding: 8px 10px;
+        border-bottom: 1px solid #475569;
+        white-space: nowrap;
+        z-index: 3;
+        text-align: left;
+        cursor: pointer;
+        user-select: none;
+    }}
+    #{table_key} thead th:hover {{
+        background-color: #334155;
+    }}
+    #{table_key} thead th .sort-ind {{
+        font-size: 0.78rem;
+        opacity: 0.85;
+        margin-left: 4px;
+    }}
+    #{table_key} tbody td {{
+        padding: 7px 10px;
+        border-bottom: 1px solid #1e293b;
+        white-space: nowrap;
+        background-color: #0f172a;
+    }}
+    #{table_key} tbody tr:hover td {{
+        background-color: #172554;
+    }}
+    {"".join(sticky_rules)}
+    #{table_key} tbody tr:hover td:nth-child(1),
+    #{table_key} tbody tr:hover td:nth-child(2),
+    #{table_key} tbody tr:hover td:nth-child(3) {{
+        background-color: #172554;
+    }}
+</style>
+</head>
+<body>
+<div id="{table_key}_wrap">
+    <table id="{table_key}">
+        <thead><tr>{''.join(th_cells)}</tr></thead>
+        <tbody>{"".join(body_rows)}</tbody>
+    </table>
+</div>
+<script>
+(function() {{
+    const table = document.getElementById("{table_key}");
+    if (!table) return;
 
-            function parseCellValue(cell) {{
-                const link = cell.querySelector("a");
-                const raw = (link ? link.href : cell.textContent || "").trim();
-                if (!raw) return {{ isNum: false, val: "" }};
-                const cleaned = raw.replace(/%/g, "").replace(/,/g, "").replace(/^\\+/, "").trim();
-                if (/^[+-]?\\d+(\\.\\d+)?$/.test(cleaned)) {{
-                    return {{ isNum: true, val: parseFloat(cleaned) }};
-                }}
-                return {{ isNum: false, val: raw.toLowerCase() }};
-            }}
+    function parseCellValue(cell) {{
+        if (!cell) return {{ isNum: false, val: "" }};
+        const link = cell.querySelector("a");
+        const raw = (link ? link.href : cell.textContent || "").trim();
+        if (!raw) return {{ isNum: false, val: "" }};
+        const cleaned = raw.replace(/%/g, "").replace(/,/g, "").replace(/^\\+/, "").trim();
+        if (/^[+-]?\\d+(\\.\\d+)?$/.test(cleaned)) {{
+            return {{ isNum: true, val: parseFloat(cleaned) }};
+        }}
+        return {{ isNum: false, val: raw.toLowerCase() }};
+    }}
 
-            const headers = table.querySelectorAll("thead th");
-            headers.forEach((th, colIdx) => {{
-                th.addEventListener("click", () => {{
-                    const tbody = table.querySelector("tbody");
-                    if (!tbody) return;
-                    const currentDir = th.dataset.sortDir;
-                    const nextAsc = currentDir === "desc" ? true : false;
+    const headers = Array.from(table.querySelectorAll("thead th"));
+    headers.forEach((th, colIdx) => {{
+        th.addEventListener("click", function() {{
+            const tbody = table.querySelector("tbody");
+            if (!tbody) return;
+            const currentDir = th.getAttribute("data-sort-dir");
+            const nextAsc = currentDir === "desc";
 
-                    headers.forEach((h) => {{
-                        delete h.dataset.sortDir;
-                        const ind = h.querySelector(".sort-ind");
-                        if (ind) ind.textContent = "⇅";
-                    }});
-
-                    th.dataset.sortDir = nextAsc ? "asc" : "desc";
-                    const ind = th.querySelector(".sort-ind");
-                    if (ind) ind.textContent = nextAsc ? "▲" : "▼";
-
-                    const rows = Array.from(tbody.querySelectorAll("tr"));
-                    rows.sort((a, b) => {{
-                        const ca = parseCellValue(a.children[colIdx]);
-                        const cb = parseCellValue(b.children[colIdx]);
-                        let cmp = 0;
-                        if (ca.isNum && cb.isNum) {{
-                            cmp = ca.val - cb.val;
-                        }} else {{
-                            cmp = String(ca.val).localeCompare(String(cb.val));
-                        }}
-                        return nextAsc ? cmp : -cmp;
-                    }});
-
-                    rows.forEach((r) => tbody.appendChild(r));
-                }});
+            headers.forEach((h) => {{
+                h.removeAttribute("data-sort-dir");
+                const ind = h.querySelector(".sort-ind");
+                if (ind) ind.textContent = "⇅";
             }});
-        }})();
-    </script>
-    """
-    st.markdown(table_html, unsafe_allow_html=True)
+
+            th.setAttribute("data-sort-dir", nextAsc ? "asc" : "desc");
+            const ind = th.querySelector(".sort-ind");
+            if (ind) ind.textContent = nextAsc ? "▲" : "▼";
+
+            const rows = Array.from(tbody.querySelectorAll("tr"));
+            rows.sort((a, b) => {{
+                const ca = parseCellValue(a.children[colIdx]);
+                const cb = parseCellValue(b.children[colIdx]);
+                let cmp = 0;
+                if (ca.isNum && cb.isNum) {{
+                    cmp = ca.val - cb.val;
+                }} else {{
+                    cmp = String(ca.val).localeCompare(String(cb.val));
+                }}
+                return nextAsc ? cmp : -cmp;
+            }});
+
+            rows.forEach((r) => tbody.appendChild(r));
+        }});
+    }});
+}})();
+</script>
+</body>
+</html>"""
+    components.html(doc_html, height=height, scrolling=False)
 
 
 def apply_signal_filter(df: pd.DataFrame, filter_choice: str) -> pd.DataFrame:
