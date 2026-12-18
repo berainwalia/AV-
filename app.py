@@ -552,26 +552,6 @@ def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -
     ).reset_index(drop=True)
 
 
-def render_sort_controls(columns: list[str], default_col: str, key_prefix: str):
-    s_col1, s_col2 = st.columns([3, 2])
-    default_idx = columns.index(default_col) if default_col in columns else 0
-    with s_col1:
-        selected_sort_col = st.selectbox(
-            "Sort Table by Column:",
-            options=columns,
-            index=default_idx,
-            key=f"{key_prefix}_sort_col",
-        )
-    with s_col2:
-        selected_order = st.radio(
-            "Sort Order:",
-            ["Descending", "Ascending"],
-            horizontal=True,
-            key=f"{key_prefix}_sort_order",
-        )
-    return selected_sort_col, selected_order == "Ascending"
-
-
 def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
     if pd.isna(val):
         return "", ""
@@ -877,12 +857,7 @@ with tab1:
         ordered_t1_cols = [c for c in SECTOR_ORDERED_COLS if c in sector_df.columns]
         filtered_t1 = apply_signal_filter(sector_df, t1_filter).drop(columns=drop_t1)[ordered_t1_cols]
 
-        sort_col_t1, asc_t1 = render_sort_controls(
-            columns=list(filtered_t1.columns),
-            default_col="Daily %",
-            key_prefix="tab1",
-        )
-        view_t1 = sort_dataframe_by_column(filtered_t1, sort_col_t1, asc_t1)
+        view_t1 = sort_dataframe_by_column(filtered_t1, "Daily %", ascending=False)
         render_scanner_table(
             view_t1,
             height=600,
@@ -1079,12 +1054,7 @@ with tab2:
         combined_t2 = filtered_t2[ordered_cols_present]
 
         st.subheader("Combined Breakout, Price % & Volume Scanner (First 3 Columns Frozen, Click Any Header to Sort)")
-        sort_col_t2, asc_t2 = render_sort_controls(
-            columns=list(combined_t2.columns),
-            default_col="Daily %",
-            key_prefix="tab2",
-        )
-        sorted_t2 = sort_dataframe_by_column(combined_t2, sort_col_t2, asc_t2)
+        sorted_t2 = sort_dataframe_by_column(combined_t2, "Daily %", ascending=False)
         render_scanner_table(
             sorted_t2,
             height=620,
@@ -1156,14 +1126,8 @@ with tab3:
                 .head(top_g_n)
                 .reset_index(drop=True)
             )
-            sort_g_col, asc_g = render_sort_controls(
-                columns=list(gainers_df.columns),
-                default_col=gainer_metric,
-                key_prefix="tab3_gainers",
-            )
-            gainers_sorted = sort_dataframe_by_column(gainers_df, sort_g_col, asc_g)
             render_scanner_table(
-                gainers_sorted,
+                gainers_df,
                 height=380,
                 include_pct_cols=True,
                 include_volume_cols=True,
@@ -1205,14 +1169,8 @@ with tab3:
                 .head(top_l_n)
                 .reset_index(drop=True)
             )
-            sort_l_col, asc_l = render_sort_controls(
-                columns=list(losers_df.columns),
-                default_col=loser_metric,
-                key_prefix="tab3_losers",
-            )
-            losers_sorted = sort_dataframe_by_column(losers_df, sort_l_col, asc_l)
             render_scanner_table(
-                losers_sorted,
+                losers_df,
                 height=380,
                 include_pct_cols=True,
                 include_volume_cols=True,
