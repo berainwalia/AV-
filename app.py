@@ -418,6 +418,7 @@ def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
             rows.append({
                 "Entry ID": item["id"],
                 "Stock": sym,
+                "Symbol": sym,
                 "TC Chart": build_tradingcharts_url(sym, display_label=sym, is_sector=False),
                 "Sector": sec,
                 **m,
@@ -433,7 +434,7 @@ VOL_NUM_COLS = [f"{tf} Vol" for tf in TIMEFRAMES]
 VOL_PCT_COLS = [f"{tf} Vol %" for tf in TIMEFRAMES]
 PRICE_COLS = ["LTP", "PDH", "PDL", "15m High", "15m Low"]
 
-# Updated column order: Daily Vol % followed immediately by 5m/10m/15m/30m/1h/4h Vol %, then the rest
+# Column order: Daily Vol % followed immediately by 5m/10m/15m/30m/1h/4h Vol %, then the rest
 COMBINED_TF_ORDERED_COLS = (
     ["Stock", "TC Chart", "Sector", "Signal"]
     + ["Daily %", "Daily Vol", "Daily Vol %"]
@@ -461,6 +462,7 @@ def filter_custom_stocks_df(
     selected_sectors: list[str],
     selected_signals: list[str],
     search_query: str,
+    daily_vol_pct_range: tuple[float, float] | None = None,
 ) -> pd.DataFrame:
     out = df.copy()
     if selected_sectors:
@@ -469,7 +471,12 @@ def filter_custom_stocks_df(
         out = out[out["Signal"].isin(selected_signals)]
     if search_query and search_query.strip():
         q = search_query.strip().upper()
-        out = out[out["Stock"].str.upper().str.contains(q, na=False)]
+        sym_col = "Stock" if "Stock" in out.columns else "Symbol"
+        out = out[out[sym_col].str.upper().str.contains(q, na=False)]
+    if daily_vol_pct_range is not None and "Daily Vol %" in out.columns:
+        low_pct, high_pct = daily_vol_pct_range
+        vol_pct_num = pd.to_numeric(out["Daily Vol %"], errors="coerce")
+        out = out[vol_pct_num.between(low_pct, high_pct, inclusive="both")]
     return out
 
 
@@ -495,7 +502,32 @@ def render_custom_stock_filters(source_df: pd.DataFrame, key_prefix: str):
             placeholder="e.g., RELIANCE",
             key=f"{key_prefix}_search",
         )
-    return filter_custom_stocks_df(source_df, selected_sectors, selected_signals, search_query)
+
+    vol_series = pd.to_numeric(source_df.get("Daily Vol %", pd.Series(dtype=float)), errors="coerce").dropna()
+    if not vol_series.empty:
+        min_vol_pct = float(vol_series.min())
+        max_vol_pct = float(vol_series.max())
+        if min_vol_pct == max_vol_pct:
+            min_vol_pct -= 1.0
+            max_vol_pct += 1.0
+        selected_vol_range = st.slider(
+            "Filter by Daily Vol % Range (From % to %):",
+            min_value=round(min_vol_pct, 2),
+            max_value=round(max_vol_pct, 2),
+            value=(round(min_vol_pct, 2), round(max_vol_pct, 2)),
+            step=0.5,
+            key=f"{key_prefix}_daily_vol_pct_range",
+        )
+    else:
+        selected_vol_range = None
+
+    return filter_custom_stocks_df(
+        source_df,
+        selected_sectors,
+        selected_signals,
+        search_query,
+        daily_vol_pct_range=selected_vol_range,
+    )
 
 
 def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -> pd.DataFrame:
@@ -747,7 +779,7 @@ tab1, tab2, tab3 = st.tabs([
 with tab1:
     sector_df = build_sectors_df(st.session_state.sectors, metrics_map)
     if sector_df.empty:
-        st.warning("No sector data available right now. Check ticker symbols or market hours.")
+        st.warning("⚠️ No sector data available right now. Check ticker symbols or market hours.")
     else:
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Dual Bullish (PDH + 15m H)", int(sector_df["Signal"].str.contains("STRONG BULL").sum()))
