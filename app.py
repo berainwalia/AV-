@@ -1,7 +1,6 @@
 import html
 import json
 import os
-import time as pytime
 import uuid
 from datetime import datetime, time, timedelta
 from io import StringIO
@@ -26,20 +25,19 @@ st.set_page_config(
 IST = pytz.timezone("Asia/Kolkata")
 DAILY_RESET_TIME = time(9, 10)  # 9:10 AM IST
 CUSTOM_STOCKS_FILE = "custom_stocks.json"
-MAX_CUSTOM_ENTRIES = 10000
-YF_BATCH_SIZE = 250
-YF_BATCH_DELAY_SEC = 0.5
+MAX_CUSTOM_ENTRIES = 1000
 TC_TERMINAL_BASE = "https://tradingcharts.co/terminal?symbol="
 
 TIMEFRAMES = ["Daily", "5m", "10m", "15m", "30m", "1h", "4h"]
+
 SIGNAL_OPTIONS = [
-    "STRONG BULL (PDH + 15m)",
-    "STRONG BEAR (PDL + 15m)",
-    "Crossed PDH",
-    "Crossed PDL",
-    "Crossed 15m High",
-    "Crossed 15m Low",
-    "Inside Range",
+    "🚀 STRONG BULL (PDH + 15m)",
+    "🔻 STRONG BEAR (PDL + 15m)",
+    "🟢 Crossed PDH",
+    "🔴 Crossed PDL",
+    "🟩 Crossed 15m High",
+    "🟥 Crossed 15m Low",
+    "⚪ Inside Range",
 ]
 
 DEFAULT_SECTORS = {
@@ -74,6 +72,9 @@ DEFAULT_SECTORS = {
     "NIFTY TRANS & LOG": "NIFTY_TRANS_LOGIS.NS",
 }
 
+# Exact Trading Charts terminal query values (after `?symbol=`), e.g.:
+# Metal sector -> "NSEI31:NIFTY METAL" => https://tradingcharts.co/terminal?symbol=NSEI31%3ANIFTY+METAL
+# BPCL stock   -> "NSEE526:BPCL"       => https://tradingcharts.co/terminal?symbol=NSEE526%3ABPCL
 TC_SYMBOL_OVERRIDES = {
     "^CNXMETAL": "NSEI31:NIFTY METAL",
     "NIFTY METAL": "NSEI31:NIFTY METAL",
@@ -102,6 +103,7 @@ def normalize_ticker(raw_symbol: str) -> str:
 def build_tradingcharts_url(ticker: str, display_label: str = "", is_sector: bool = False) -> str:
     clean_ticker = str(ticker).strip().upper()
     clean_label = str(display_label).strip().upper()
+
     if clean_ticker in TC_SYMBOL_OVERRIDES:
         tc_param = TC_SYMBOL_OVERRIDES[clean_ticker]
     elif clean_label in TC_SYMBOL_OVERRIDES:
@@ -115,10 +117,11 @@ def build_tradingcharts_url(ticker: str, display_label: str = "", is_sector: boo
         tc_param = f"NSEE526:{clean_ticker[:-3]}"
     else:
         tc_param = f"NSEE526:{clean_ticker.lstrip('^')}"
+
     return f"{TC_TERMINAL_BASE}{quote_plus(tc_param)}"
 
 
-def load_custom_stocks() -> list[dict]:
+def load_custom_stocks():
     if os.path.exists(CUSTOM_STOCKS_FILE):
         try:
             with open(CUSTOM_STOCKS_FILE, "r", encoding="utf-8") as f:
@@ -127,30 +130,27 @@ def load_custom_stocks() -> list[dict]:
                 cleaned = []
                 for item in data[:MAX_CUSTOM_ENTRIES]:
                     if isinstance(item, dict) and item.get("symbol"):
-                        sym = normalize_ticker(item["symbol"])
-                        if sym:
-                            cleaned.append({
-                                "id": str(item.get("id") or uuid.uuid4())[:8],
-                                "symbol": sym,
-                                "sector": str(item.get("sector") or "Uncategorized").strip() or "Uncategorized",
-                            })
+                        cleaned.append({
+                            "id": str(item.get("id") or uuid.uuid4())[:8],
+                            "symbol": normalize_ticker(item["symbol"]),
+                            "sector": str(item.get("sector") or "Uncategorized").strip() or "Uncategorized",
+                        })
                 return cleaned
         except Exception:
             pass
     return [item.copy() for item in DEFAULT_CUSTOM_STOCKS]
 
 
-def save_custom_stocks(entries: list[dict]) -> None:
-    tmp_file = f"{CUSTOM_STOCKS_FILE}.tmp"
-    with open(tmp_file, "w", encoding="utf-8") as f:
+def save_custom_stocks(entries):
+    with open(CUSTOM_STOCKS_FILE, "w", encoding="utf-8") as f:
         json.dump(entries[:MAX_CUSTOM_ENTRIES], f, indent=2)
-    os.replace(tmp_file, CUSTOM_STOCKS_FILE)
 
 
 # =========================================================
 # 2. DAILY 9:10 AM IST AUTO-RESET ENGINE
 # =========================================================
 def get_current_reset_anchor(now_ist: datetime):
+    """Returns today's date if current IST time >= 9:10 AM, else yesterday's date."""
     if now_ist.time() >= DAILY_RESET_TIME:
         return now_ist.date()
     return (now_ist - timedelta(days=1)).date()
@@ -159,11 +159,14 @@ def get_current_reset_anchor(now_ist: datetime):
 def check_daily_910_reset():
     now_ist = datetime.now(IST)
     active_anchor = get_current_reset_anchor(now_ist)
+
     if "last_auto_reset_date" not in st.session_state:
         st.session_state.last_auto_reset_date = active_anchor
         st.session_state.last_auto_reset_ts = None
+
     if "sectors" not in st.session_state:
         st.session_state.sectors = DEFAULT_SECTORS.copy()
+
     if "custom_stocks" not in st.session_state:
         st.session_state.custom_stocks = load_custom_stocks()
 
@@ -181,24 +184,16 @@ check_daily_910_reset()
 # 3. SIDEBAR: REFRESH, MANUAL RESET & SECTOR CONTROLS
 # =========================================================
 with st.sidebar:
-    st.header("Dashboard Controls")
-    if st.button("Refresh Market Data Now", use_container_width=True):
+    st.header("⚙️ Dashboard Controls")
+
+    if st.button("🔄 Refresh Market Data Now", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
-    auto_refresh = st.toggle("Live Auto-Refresh", value=False)
-    refresh_interval = st.slider("Refresh Interval (seconds)", min_value=60, max_value=900, value=300, step=30)
+    auto_refresh = st.toggle("Live Auto-Refresh", value=True)
+    refresh_interval = st.slider("Refresh Interval (seconds)", min_value=30, max_value=300, value=60, step=15)
     if auto_refresh:
         st_autorefresh(interval=refresh_interval * 1000, key="datarefresh")
-
-    max_render_rows = st.number_input(
-        "Max Table Rows Rendered (UI Safety)",
-        min_value=100,
-        max_value=MAX_CUSTOM_ENTRIES,
-        value=1000,
-        step=100,
-        help="Filters/exports still use all matching rows; capping rendered HTML rows prevents browser freezes.",
-    )
 
     st.info("**Daily Auto-Reset:** Enabled for **9:10 AM IST** (custom stock list is preserved).")
     if st.session_state.get("last_auto_reset_ts"):
@@ -231,7 +226,7 @@ with st.sidebar:
 
 
 # =========================================================
-# 4. MARKET METRICS ENGINE (CHUNKED BATCH FETCH)
+# 4. MARKET METRICS ENGINE (SHARED BY SECTORS & STOCKS)
 # =========================================================
 def compute_metrics_for_ticker(df: pd.DataFrame):
     if df is None or isinstance(df, pd.Series):
@@ -255,6 +250,7 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
     prev_date = unique_dates[-2]
     today_df = df[df["Date"] == today_date]
     prev_df = df[df["Date"] == prev_date]
+
     if today_df.empty or prev_df.empty:
         return None
 
@@ -305,7 +301,10 @@ def compute_metrics_for_ticker(df: pd.DataFrame):
     daily_vol_pct = ((today_vol - prev_day_vol) / prev_day_vol) * 100 if prev_day_vol > 0 else 0.0
 
     def window_vol_and_pct(bars_count: int):
-        curr_v = float(vol_series.iloc[-bars_count:].sum()) if len(vol_series) >= bars_count else float(vol_series.sum())
+        if len(vol_series) >= bars_count:
+            curr_v = float(vol_series.iloc[-bars_count:].sum())
+        else:
+            curr_v = float(vol_series.sum())
         if len(vol_series) >= bars_count * 2:
             prev_v = float(vol_series.iloc[-(bars_count * 2):-bars_count].sum())
             v_pct = ((curr_v - prev_v) / prev_v) * 100 if prev_v > 0 else 0.0
@@ -369,38 +368,30 @@ def _extract_ticker_df(raw_df: pd.DataFrame, ticker: str, total_tickers: int) ->
     return None
 
 
-@st.cache_data(ttl=120, show_spinner=False)
-def fetch_batch_metrics(unique_tickers_tuple: tuple[str, ...]) -> dict:
+@st.cache_data(ttl=55)
+def fetch_batch_metrics(unique_tickers_tuple: tuple):
     tickers = list(unique_tickers_tuple)
     if not tickers:
         return {}
 
+    raw_5m = yf.download(
+        tickers=tickers,
+        period="5d",
+        interval="5m",
+        group_by="ticker",
+        progress=False,
+        threads=True,
+    )
+
     metrics_map = {}
-    for start in range(0, len(tickers), YF_BATCH_SIZE):
-        chunk = tickers[start:start + YF_BATCH_SIZE]
+    for ticker in tickers:
         try:
-            raw_5m = yf.download(
-                tickers=chunk,
-                period="5d",
-                interval="5m",
-                group_by="ticker",
-                progress=False,
-                threads=True,
-            )
-            for ticker in chunk:
-                try:
-                    df = _extract_ticker_df(raw_5m, ticker, len(chunk))
-                    computed = compute_metrics_for_ticker(df)
-                    if computed:
-                        metrics_map[ticker] = computed
-                except Exception:
-                    continue
+            df = _extract_ticker_df(raw_5m, ticker, len(tickers))
+            computed = compute_metrics_for_ticker(df)
+            if computed:
+                metrics_map[ticker] = computed
         except Exception:
             continue
-
-        if start + YF_BATCH_SIZE < len(tickers):
-            pytime.sleep(YF_BATCH_DELAY_SEC)
-
     return metrics_map
 
 
@@ -418,7 +409,7 @@ def build_sectors_df(sector_dict: dict, metrics_map: dict) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def build_custom_stocks_df(entries: list[dict], metrics_map: dict) -> pd.DataFrame:
+def build_custom_stocks_df(entries: list, metrics_map: dict) -> pd.DataFrame:
     rows = []
     for item in entries:
         sym = item["symbol"]
@@ -444,11 +435,17 @@ VOL_NUM_COLS = [f"{tf} Vol" for tf in TIMEFRAMES]
 VOL_PCT_COLS = [f"{tf} Vol %" for tf in TIMEFRAMES]
 PRICE_COLS = ["LTP", "PDH", "PDL", "15m High", "15m Low"]
 
+# Column order: Daily Vol % followed immediately by 5m/10m/15m/30m/1h/4h Vol %, then the rest
 COMBINED_TF_ORDERED_COLS = (
     ["Stock", "TC Chart", "Sector", "Signal"]
     + ["Daily %", "Daily Vol", "Daily Vol %"]
     + [f"{tf} Vol %" for tf in TIMEFRAMES if tf != "Daily"]
-    + [col for tf in TIMEFRAMES if tf != "Daily" for col in (f"{tf} %", f"{tf} Vol")]
+    + [
+        col
+        for tf in TIMEFRAMES
+        if tf != "Daily"
+        for col in (f"{tf} %", f"{tf} Vol")
+    ]
     + ["LTP", "PDH Status", "15m ORB Status", "PDH", "PDL", "15m High", "15m Low"]
 )
 
@@ -484,7 +481,7 @@ def filter_custom_stocks_df(
     return out
 
 
-def render_custom_stock_filters(source_df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
+def render_custom_stock_filters(source_df: pd.DataFrame, key_prefix: str):
     f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
     with f_col1:
         available_sectors = sorted(source_df["Sector"].unique().tolist())
@@ -558,6 +555,7 @@ def sort_dataframe_by_column(df: pd.DataFrame, sort_col: str, ascending: bool) -
 def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
     if pd.isna(val):
         return "", ""
+
     if col_name == "TC Chart":
         safe_url = html.escape(str(val), quote=True)
         link_html = (
@@ -565,11 +563,13 @@ def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
             f'style="color:#60a5fa;text-decoration:none;font-weight:600;">Open Chart ↗</a>'
         )
         return link_html, ""
+
     if col_name in PRICE_COLS:
         try:
             return f"{float(val):.2f}", ""
         except (TypeError, ValueError):
             return html.escape(str(val)), ""
+
     if col_name in PCT_COLS or col_name in VOL_PCT_COLS:
         try:
             num = float(val)
@@ -582,11 +582,13 @@ def _format_cell_value(col_name: str, val, color_signed_cols: set[str]):
             return f"{num:+.2f}%", style
         except (TypeError, ValueError):
             return html.escape(str(val)), ""
+
     if col_name in VOL_NUM_COLS:
         try:
             return f"{int(round(float(val))):,}", ""
         except (TypeError, ValueError):
             return html.escape(str(val)), ""
+
     return html.escape(str(val)), ""
 
 
@@ -596,16 +598,10 @@ def render_scanner_table(
     include_pct_cols: bool = True,
     include_volume_cols: bool = False,
     table_key: str = "scanner_tbl",
-    max_rows: int = 1000,
 ):
     if df.empty:
         st.info("No rows match the current filter.")
         return
-
-    total_rows = len(df)
-    if total_rows > max_rows:
-        st.caption(f"Showing top {max_rows:,} of {total_rows:,} matching rows in HTML view (CSV/JSON export includes all rows).")
-        df = df.head(max_rows)
 
     cols = list(df.columns)
     color_signed_cols = set()
@@ -655,12 +651,12 @@ def render_scanner_table(
         w_style = (
             f"min-width:{FROZEN_COL_WIDTHS[idx]}px;max-width:{FROZEN_COL_WIDTHS[idx]}px;"
             if idx < 3
-            else "min-width:115px;"
+            else "min-width: 115px;"
         )
         safe_col = html.escape(str(col))
         th_cells.append(
             f'<th data-col-idx="{idx}" style="{w_style}" title="Click to sort by {safe_col}">'
-            f'<span class="th-label">{safe_col}</span> <span class="sort-ind"></span></th>'
+            f'<span class="th-label">{safe_col}</span> <span class="sort-ind">⇅</span></th>'
         )
 
     body_rows = []
@@ -677,72 +673,123 @@ def render_scanner_table(
 <head>
 <meta charset="utf-8">
 <style>
-body {{ margin: 0; padding: 0; background: transparent; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
-#{table_key}_wrap {{ max-height: {height - 12}px; overflow: auto; border: 1px solid #334155; border-radius: 8px; background-color: #0f172a; }}
-#{table_key} {{ border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 0.85rem; color: #f8fafc; }}
-#{table_key} thead th {{ position: sticky; top: 0; background-color: #1e293b; color: #f8fafc; padding: 8px 10px; border-bottom: 1px solid #475569; white-space: nowrap; z-index: 3; text-align: left; cursor: pointer; user-select: none; }}
-#{table_key} thead th:hover {{ background-color: #334155; }}
-#{table_key} thead th .sort-ind {{ font-size: 0.78rem; opacity: 0.85; margin-left: 4px; }}
-#{table_key} tbody td {{ padding: 7px 10px; border-bottom: 1px solid #1e293b; white-space: nowrap; background-color: #0f172a; }}
-#{table_key} tbody tr:hover td {{ background-color: #172554; }}
-{"".join(sticky_rules)}
-#{table_key} tbody tr:hover td:nth-child(1),
-#{table_key} tbody tr:hover td:nth-child(2),
-#{table_key} tbody tr:hover td:nth-child(3) {{ background-color: #172554; }}
+    body {{
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }}
+    #{table_key}_wrap {{
+        max-height: {height - 12}px;
+        overflow: auto;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        background-color: #0f172a;
+    }}
+    #{table_key} {{
+        border-collapse: separate;
+        border-spacing: 0;
+        width: max-content;
+        min-width: 100%;
+        font-size: 0.85rem;
+        color: #f8fafc;
+    }}
+    #{table_key} thead th {{
+        position: sticky;
+        top: 0;
+        background-color: #1e293b;
+        color: #f8fafc;
+        padding: 8px 10px;
+        border-bottom: 1px solid #475569;
+        white-space: nowrap;
+        z-index: 3;
+        text-align: left;
+        cursor: pointer;
+        user-select: none;
+    }}
+    #{table_key} thead th:hover {{
+        background-color: #334155;
+    }}
+    #{table_key} thead th .sort-ind {{
+        font-size: 0.78rem;
+        opacity: 0.85;
+        margin-left: 4px;
+    }}
+    #{table_key} tbody td {{
+        padding: 7px 10px;
+        border-bottom: 1px solid #1e293b;
+        white-space: nowrap;
+        background-color: #0f172a;
+    }}
+    #{table_key} tbody tr:hover td {{
+        background-color: #172554;
+    }}
+    {"".join(sticky_rules)}
+    #{table_key} tbody tr:hover td:nth-child(1),
+    #{table_key} tbody tr:hover td:nth-child(2),
+    #{table_key} tbody tr:hover td:nth-child(3) {{
+        background-color: #172554;
+    }}
 </style>
 </head>
 <body>
 <div id="{table_key}_wrap">
-<table id="{table_key}">
-<thead><tr>{"".join(th_cells)}</tr></thead>
-<tbody>{"".join(body_rows)}</tbody>
-</table>
+    <table id="{table_key}">
+        <thead><tr>{''.join(th_cells)}</tr></thead>
+        <tbody>{"".join(body_rows)}</tbody>
+    </table>
 </div>
 <script>
 (function() {{
-  const table = document.getElementById("{table_key}");
-  if (!table) return;
-  function parseCellValue(cell) {{
-    if (!cell) return {{ isNum: false, val: "" }};
-    const link = cell.querySelector("a");
-    const raw = (link ? link.href : cell.textContent || "").trim();
-    if (!raw) return {{ isNum: false, val: "" }};
-    const cleaned = raw.replace(/%/g, "").replace(/,/g, "").replace(/^\\+/, "").trim();
-    if (/^[+-]?\\d+(\\.\\d+)?$/.test(cleaned)) {{
-      return {{ isNum: true, val: parseFloat(cleaned) }};
-    }}
-    return {{ isNum: false, val: raw.toLowerCase() }};
-  }}
-  const headers = Array.from(table.querySelectorAll("thead th"));
-  headers.forEach((th, colIdx) => {{
-    th.addEventListener("click", function() {{
-      const tbody = table.querySelector("tbody");
-      if (!tbody) return;
-      const currentDir = th.getAttribute("data-sort-dir");
-      const nextAsc = currentDir === "desc";
-      headers.forEach((h) => {{
-        h.removeAttribute("data-sort-dir");
-        const ind = h.querySelector(".sort-ind");
-        if (ind) ind.textContent = "";
-      }});
-      th.setAttribute("data-sort-dir", nextAsc ? "asc" : "desc");
-      const ind = th.querySelector(".sort-ind");
-      if (ind) ind.textContent = nextAsc ? "▲" : "▼";
-      const rows = Array.from(tbody.querySelectorAll("tr"));
-      rows.sort((a, b) => {{
-        const ca = parseCellValue(a.children[colIdx]);
-        const cb = parseCellValue(b.children[colIdx]);
-        let cmp = 0;
-        if (ca.isNum && cb.isNum) {{
-          cmp = ca.val - cb.val;
-        }} else {{
-          cmp = String(ca.val).localeCompare(String(cb.val));
+    const table = document.getElementById("{table_key}");
+    if (!table) return;
+
+    function parseCellValue(cell) {{
+        if (!cell) return {{ isNum: false, val: "" }};
+        const link = cell.querySelector("a");
+        const raw = (link ? link.href : cell.textContent || "").trim();
+        if (!raw) return {{ isNum: false, val: "" }};
+        const cleaned = raw.replace(/%/g, "").replace(/,/g, "").replace(/^\\+/, "").trim();
+        if (/^[+-]?\\d+(\\.\\d+)?$/.test(cleaned)) {{
+            return {{ isNum: true, val: parseFloat(cleaned) }};
         }}
-        return nextAsc ? cmp : -cmp;
-      }});
-      rows.forEach((r) => tbody.appendChild(r));
+        return {{ isNum: false, val: raw.toLowerCase() }};
+    }}
+
+    const headers = Array.from(table.querySelectorAll("thead th"));
+    headers.forEach((th, colIdx) => {{
+        th.addEventListener("click", function() {{
+            const tbody = table.querySelector("tbody");
+            if (!tbody) return;
+            const currentDir = th.getAttribute("data-sort-dir");
+            const nextAsc = currentDir === "desc";
+
+            headers.forEach((h) => {{
+                h.removeAttribute("data-sort-dir");
+                const ind = h.querySelector(".sort-ind");
+                if (ind) ind.textContent = "⇅";
+            }});
+
+            th.setAttribute("data-sort-dir", nextAsc ? "asc" : "desc");
+            const ind = th.querySelector(".sort-ind");
+            if (ind) ind.textContent = nextAsc ? "▲" : "▼";
+
+            const rows = Array.from(tbody.querySelectorAll("tr"));
+            rows.sort((a, b) => {{
+                const ca = parseCellValue(a.children[colIdx]);
+                const cb = parseCellValue(b.children[colIdx]);
+                let cmp = 0;
+                if (ca.isNum && cb.isNum) {{
+                    cmp = ca.val - cb.val;
+                }} else {{
+                    cmp = String(ca.val).localeCompare(String(cb.val));
+                }}
+                return nextAsc ? cmp : -cmp;
+            }});
+
+            rows.forEach((r) => tbody.appendChild(r));
+        }});
     }});
-  }});
 }})();
 </script>
 </body>
@@ -759,9 +806,9 @@ def apply_signal_filter(df: pd.DataFrame, filter_choice: str) -> pd.DataFrame:
 
 
 # =========================================================
-# 6. HEADER & BATCHED FETCH ACROSS ALL TABS
+# 6. HEADER & SINGLE BATCH FETCH ACROSS ALL TABS
 # =========================================================
-st.title("Real-Time Sector & Stock Breakout Dashboard")
+st.title("📈 Real-Time Sector & Stock Breakout Dashboard")
 st.caption(
     f"Sectors: **{len(st.session_state.sectors)}** | "
     f"Custom Stock Entries: **{len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES}** | "
@@ -776,14 +823,15 @@ all_unique_tickers = tuple(
     )
 )
 
-with st.spinner(f"Fetching live Yahoo Finance 5m data in batches of {YF_BATCH_SIZE}..."):
+with st.spinner("Fetching live Yahoo Finance 5m & intraday data..."):
     metrics_map = fetch_batch_metrics(all_unique_tickers)
 
 tab1, tab2, tab3 = st.tabs([
-    "Tab 1: Sector Breakout Scanner",
-    f"Tab 2: Custom Stock Scanner ({len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES})",
-    "Tab 3: Top Gainers & Losers",
+    "🌐 Tab 1: Sector Breakout Scanner",
+    f"🎯 Tab 2: Custom Stock Scanner ({len(st.session_state.custom_stocks)}/{MAX_CUSTOM_ENTRIES})",
+    "🏆 Tab 3: Top Gainers & Losers",
 ])
+
 
 # =========================================================
 # 7. TAB 1: SECTOR BREAKOUT SCANNER
@@ -791,13 +839,13 @@ tab1, tab2, tab3 = st.tabs([
 with tab1:
     sector_df = build_sectors_df(st.session_state.sectors, metrics_map)
     if sector_df.empty:
-        st.warning("No sector data available right now. Check ticker symbols or market hours.")
+        st.warning("⚠️ No sector data available right now. Check ticker symbols or market hours.")
     else:
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Dual Bullish (PDH + 15m H)", int(sector_df["Signal"].str.contains("STRONG BULL").sum()))
-        c2.metric("Dual Bearish (PDL + 15m L)", int(sector_df["Signal"].str.contains("STRONG BEAR").sum()))
-        c3.metric("Above Prev Day High", int((sector_df["PDH Status"] == "Above PDH").sum()))
-        c4.metric("Below Prev Day Low", int((sector_df["PDH Status"] == "Below PDL").sum()))
+        c1.metric("🚀 Dual Bullish (PDH + 15m H)", int(sector_df["Signal"].str.contains("STRONG BULL").sum()))
+        c2.metric("🔻 Dual Bearish (PDL + 15m L)", int(sector_df["Signal"].str.contains("STRONG BEAR").sum()))
+        c3.metric("🟢 Above Prev Day High", int((sector_df["PDH Status"] == "Above PDH").sum()))
+        c4.metric("🔴 Below Prev Day Low", int((sector_df["PDH Status"] == "Below PDL").sum()))
 
         t1_filter = st.radio(
             "Filter Sectors by Signal:",
@@ -808,6 +856,7 @@ with tab1:
         drop_t1 = [c for c in VOL_NUM_COLS + VOL_PCT_COLS if c in sector_df.columns]
         ordered_t1_cols = [c for c in SECTOR_ORDERED_COLS if c in sector_df.columns]
         filtered_t1 = apply_signal_filter(sector_df, t1_filter).drop(columns=drop_t1)[ordered_t1_cols]
+
         view_t1 = sort_dataframe_by_column(filtered_t1, "Daily %", ascending=False)
         render_scanner_table(
             view_t1,
@@ -815,19 +864,28 @@ with tab1:
             include_pct_cols=True,
             include_volume_cols=False,
             table_key="tab1_sector_table",
-            max_rows=int(max_render_rows),
         )
 
+
 # =========================================================
-# 8. TAB 2: CUSTOM STOCK SCANNER (UP TO 10,000 ENTRIES)
+# 8. TAB 2: CUSTOM STOCK SCANNER (UP TO 1000 ENTRIES)
 # =========================================================
 with tab2:
     st.subheader("Manage Custom Stocks & Sectors (Same Stock Allowed in Multiple Sectors)")
+
     add_col1, add_col2, add_col3 = st.columns([2, 2, 1])
     with add_col1:
-        inp_stock = st.text_input("Stock Symbol", placeholder="e.g., RELIANCE or RELIANCE.NS", key="custom_stock_input")
+        inp_stock = st.text_input(
+            "Stock Symbol",
+            placeholder="e.g., RELIANCE or RELIANCE.NS",
+            key="custom_stock_input",
+        )
     with add_col2:
-        inp_sector = st.text_input("Sector Name (Any Name / Duplicates Allowed)", placeholder="e.g., Momentum Basket", key="custom_sector_input")
+        inp_sector = st.text_input(
+            "Sector Name (Any Name / Duplicates Allowed)",
+            placeholder="e.g., Momentum Basket or Energy",
+            key="custom_sector_input",
+        )
     with add_col3:
         st.write("")
         st.write("")
@@ -864,7 +922,7 @@ with tab2:
             st.warning("Cleared all custom stock entries.")
             st.rerun()
 
-    with st.expander(f"Bulk Add Stocks (Paste `STOCK, SECTOR` One Per Line - Up to {MAX_CUSTOM_ENTRIES} Total)"):
+    with st.expander("Bulk Add Stocks (Paste `STOCK, SECTOR` One Per Line - Up to 1000 Total)"):
         st.caption("Example:\n`INFY, IT Sector`\n`INFY, High Beta`\n`HDFCBANK, Banking`")
         bulk_text = st.text_area("Paste rows here:", height=120, key="bulk_stocks_area")
         if st.button("Import Bulk List", key="btn_bulk_import"):
@@ -891,12 +949,13 @@ with tab2:
         export_df = pd.DataFrame(st.session_state.custom_stocks)
         if export_df.empty:
             export_df = pd.DataFrame(columns=["id", "symbol", "sector"])
+
         with ex_col1:
             csv_data = export_df.to_csv(index=False).encode("utf-8")
             st.download_button(
                 label="Export List as CSV",
                 data=csv_data,
-                file_name=f"custom_stocks_{MAX_CUSTOM_ENTRIES}.csv",
+                file_name="custom_stocks_1000.csv",
                 mime="text/csv",
                 use_container_width=True,
                 key="btn_export_csv",
@@ -906,7 +965,7 @@ with tab2:
             st.download_button(
                 label="Export List as JSON",
                 data=json_data,
-                file_name=f"custom_stocks_{MAX_CUSTOM_ENTRIES}.json",
+                file_name="custom_stocks_1000.json",
                 mime="application/json",
                 use_container_width=True,
                 key="btn_export_json",
@@ -915,12 +974,12 @@ with tab2:
         st.divider()
         import_mode = st.radio(
             "When importing a file:",
-            [f"Append to existing list (up to {MAX_CUSTOM_ENTRIES})", "Replace existing list"],
+            ["Append to existing list (up to 1000)", "Replace existing list"],
             horizontal=True,
             key="import_mode_radio",
         )
         uploaded_file = st.file_uploader(
-            "Upload CSV or JSON file (CSV needs 'symbol' and 'sector' columns)",
+            "Upload CSV or JSON file (CSV needs `symbol` and `sector` columns)",
             type=["csv", "json"],
             key="custom_stocks_uploader",
         )
@@ -935,7 +994,11 @@ with tab2:
                                 sym = normalize_ticker(item["symbol"])
                                 sec = str(item.get("sector") or "Uncategorized").strip() or "Uncategorized"
                                 if sym:
-                                    imported_rows.append({"id": str(uuid.uuid4())[:8], "symbol": sym, "sector": sec})
+                                    imported_rows.append({
+                                        "id": str(uuid.uuid4())[:8],
+                                        "symbol": sym,
+                                        "sector": sec,
+                                    })
                 elif uploaded_file.name.lower().endswith(".csv"):
                     content = uploaded_file.getvalue().decode("utf-8")
                     imp_df = pd.read_csv(StringIO(content))
@@ -953,7 +1016,11 @@ with tab2:
                                 else "Uncategorized"
                             )
                             if sym:
-                                imported_rows.append({"id": str(uuid.uuid4())[:8], "symbol": sym, "sector": sec})
+                                imported_rows.append({
+                                    "id": str(uuid.uuid4())[:8],
+                                    "symbol": sym,
+                                    "sector": sec,
+                                })
 
                 if imported_rows:
                     if import_mode.startswith("Replace"):
@@ -977,10 +1044,10 @@ with tab2:
         st.info("No custom stock data displayed yet. Add stocks above or import a CSV/JSON file.")
     else:
         sc1, sc2, sc3, sc4 = st.columns(4)
-        sc1.metric("Dual Bullish", int(stock_df["Signal"].str.contains("STRONG BULL").sum()))
-        sc2.metric("Dual Bearish", int(stock_df["Signal"].str.contains("STRONG BEAR").sum()))
-        sc3.metric("Above PDH", int((stock_df["PDH Status"] == "Above PDH").sum()))
-        sc4.metric("Below PDL", int((stock_df["PDH Status"] == "Below PDL").sum()))
+        sc1.metric("🚀 Dual Bullish", int(stock_df["Signal"].str.contains("STRONG BULL").sum()))
+        sc2.metric("🔻 Dual Bearish", int(stock_df["Signal"].str.contains("STRONG BEAR").sum()))
+        sc3.metric("🟢 Above PDH", int((stock_df["PDH Status"] == "Above PDH").sum()))
+        sc4.metric("🔴 Below PDL", int((stock_df["PDH Status"] == "Below PDL").sum()))
 
         filtered_t2 = render_custom_stock_filters(stock_df, key_prefix="tab2")
         ordered_cols_present = [c for c in COMBINED_TF_ORDERED_COLS if c in filtered_t2.columns]
@@ -994,16 +1061,15 @@ with tab2:
             include_pct_cols=True,
             include_volume_cols=True,
             table_key="tab2_combined_table",
-            max_rows=int(max_render_rows),
         )
 
         with st.expander("Remove Specific Stock-Sector Entries"):
             entry_labels = {
                 f"[{row['Entry ID']}] {row['Stock']} → {row['Sector']}": row["Entry ID"]
-                for _, row in stock_df.head(500).iterrows()
+                for _, row in stock_df.iterrows()
             }
             selected_to_delete = st.multiselect(
-                "Select entries to remove (capped at 500 labels for UI speed):",
+                "Select entries to remove:",
                 options=list(entry_labels.keys()),
                 key="delete_custom_entries",
             )
@@ -1015,8 +1081,9 @@ with tab2:
                 save_custom_stocks(st.session_state.custom_stocks)
                 st.rerun()
 
+
 # =========================================================
-# 9. TAB 3: CUSTOM STOCK TOP GAINERS & LOSERS
+# 9. TAB 3: CUSTOM STOCK TOP GAINERS & LOSERS (SEPARATE FILTERS)
 # =========================================================
 with tab3:
     st.subheader("Custom Stocks - Top Gainers & Top Losers (Separate Filters)")
@@ -1026,6 +1093,7 @@ with tab3:
         ordered_t3_cols = [c for c in COMBINED_TF_ORDERED_COLS if c in stock_df.columns]
         rank_metric_choices = [c for c in PCT_COLS + VOL_PCT_COLS if c in stock_df.columns]
 
+        # --- Independent Top Gainers Filter & Table ---
         st.markdown("### Top Gainers")
         filtered_gainers_pool = render_custom_stock_filters(stock_df, key_prefix="tab3_gainers_filter")
         if filtered_gainers_pool.empty:
@@ -1033,10 +1101,22 @@ with tab3:
         else:
             gm_col1, gm_col2 = st.columns([3, 2])
             with gm_col1:
-                gainer_metric = st.selectbox("Rank Top Gainers By:", options=rank_metric_choices, index=0, key="tab3_gainer_metric")
+                gainer_metric = st.selectbox(
+                    "Rank Top Gainers By:",
+                    options=rank_metric_choices,
+                    index=0,
+                    key="tab3_gainer_metric",
+                )
             with gm_col2:
                 max_g_rows = max(1, len(filtered_gainers_pool))
-                top_g_n = st.slider("Top N Gainers:", min_value=1, max_value=min(50, max_g_rows), value=min(10, max_g_rows), step=1, key="tab3_top_g_n")
+                top_g_n = st.slider(
+                    "Top N Gainers:",
+                    min_value=1,
+                    max_value=min(50, max_g_rows),
+                    value=min(10, max_g_rows),
+                    step=1,
+                    key="tab3_top_g_n",
+                )
 
             base_g = filtered_gainers_pool[ordered_t3_cols]
             gainers_df = (
@@ -1052,11 +1132,11 @@ with tab3:
                 include_pct_cols=True,
                 include_volume_cols=True,
                 table_key="tab3_gainers_table",
-                max_rows=int(max_render_rows),
             )
 
         st.divider()
 
+        # --- Independent Top Losers Filter & Table ---
         st.markdown("### Top Losers")
         filtered_losers_pool = render_custom_stock_filters(stock_df, key_prefix="tab3_losers_filter")
         if filtered_losers_pool.empty:
@@ -1064,10 +1144,22 @@ with tab3:
         else:
             lm_col1, lm_col2 = st.columns([3, 2])
             with lm_col1:
-                loser_metric = st.selectbox("Rank Top Losers By:", options=rank_metric_choices, index=0, key="tab3_loser_metric")
+                loser_metric = st.selectbox(
+                    "Rank Top Losers By:",
+                    options=rank_metric_choices,
+                    index=0,
+                    key="tab3_loser_metric",
+                )
             with lm_col2:
                 max_l_rows = max(1, len(filtered_losers_pool))
-                top_l_n = st.slider("Top N Losers:", min_value=1, max_value=min(50, max_l_rows), value=min(10, max_l_rows), step=1, key="tab3_top_l_n")
+                top_l_n = st.slider(
+                    "Top N Losers:",
+                    min_value=1,
+                    max_value=min(50, max_l_rows),
+                    value=min(10, max_l_rows),
+                    step=1,
+                    key="tab3_top_l_n",
+                )
 
             base_l = filtered_losers_pool[ordered_t3_cols]
             losers_df = (
@@ -1083,5 +1175,5 @@ with tab3:
                 include_pct_cols=True,
                 include_volume_cols=True,
                 table_key="tab3_losers_table",
-                max_rows=int(max_render_rows),
             )
+
