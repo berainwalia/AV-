@@ -31,13 +31,13 @@ TC_TERMINAL_BASE = "https://tradingcharts.co/terminal?symbol="
 TIMEFRAMES = ["Daily", "5m", "10m", "15m", "30m", "1h", "4h"]
 
 SIGNAL_OPTIONS = [
-    "▲ STRONG BULL (PDH + 15m)",
-    "▼ STRONG BEAR (PDL + 15m)",
-    "Crossed PDH",
-    "Crossed PDL",
-    "Crossed 15m High",
-    "Crossed 15m Low",
-    "Inside Range",
+    "🚀 STRONG BULL (PDH + 15m)",
+    "🔻 STRONG BEAR (PDL + 15m)",
+    "🟢 Crossed PDH",
+    "🔴 Crossed PDL",
+    "🟩 Crossed 15m High",
+    "🟥 Crossed 15m Low",
+    "⚪ Inside Range",
 ]
 
 DEFAULT_SECTORS = {
