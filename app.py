@@ -72,9 +72,6 @@ DEFAULT_SECTORS = {
     "NIFTY TRANS & LOG": "NIFTY_TRANS_LOGIS.NS",
 }
 
-# Exact Trading Charts terminal query values (after `?symbol=`), e.g.:
-# Metal sector -> "NSEI31:NIFTY METAL" => https://tradingcharts.co/terminal?symbol=NSEI31%3ANIFTY+METAL
-# BPCL stock   -> "NSEE526:BPCL"       => https://tradingcharts.co/terminal?symbol=NSEE526%3ABPCL
 TC_SYMBOL_OVERRIDES = {
     "^CNXMETAL": "NSEI31:NIFTY METAL",
     "NIFTY METAL": "NSEI31:NIFTY METAL",
@@ -151,7 +148,6 @@ def save_custom_stocks(entries):
 # 2. DAILY 9:10 AM IST AUTO-RESET ENGINE
 # =========================================================
 def get_current_reset_anchor(now_ist: datetime):
-    """Returns today's date if current IST time >= 9:10 AM, else yesterday's date."""
     if now_ist.time() >= DAILY_RESET_TIME:
         return now_ist.date()
     return (now_ist - timedelta(days=1)).date()
@@ -445,7 +441,6 @@ VOL_PCT_COLS = [f"{tf} Vol %" for tf in TIMEFRAMES]
 PRICE_COLS = ["LTP", "PDH", "PDL", "15m High", "15m Low"]
 FORMULA_VAL_COLS = ["Daily Vol * LTP"]
 
-# Column order: Daily Vol % followed immediately by Daily Vol * LTP, then 5m/10m/15m/30m/1h/4h Vol %
 COMBINED_TF_ORDERED_COLS = (
     ["Stock", "TC Chart", "Sector", "Signal"]
     + ["Daily %", "Daily Vol", "Daily Vol %", "Daily Vol * LTP"]
@@ -466,6 +461,62 @@ SECTOR_ORDERED_COLS = (
 )
 
 FROZEN_COL_WIDTHS = [190, 130, 165]
+
+
+def _manual_bounds_filter(
+    key_prefix: str,
+    col_name: str,
+    source_df: pd.DataFrame,
+    step: float,
+    fmt: str,
+) -> tuple[float, float] | None:
+    series = pd.to_numeric(source_df.get(col_name, pd.Series(dtype=float)), errors="coerce").dropna()
+    if series.empty:
+        return None
+
+    data_min = round(float(series.min()), 2)
+    data_max = round(float(series.max()), 2)
+    if data_min == data_max:
+        data_min = round(data_min - 1.0, 2)
+        data_max = round(data_max + 1.0, 2)
+
+    min_key = f"{key_prefix}_{col_name}_min"
+    max_key = f"{key_prefix}_{col_name}_max"
+    bounds_key = f"{key_prefix}_{col_name}_bounds"
+
+    if st.session_state.get(bounds_key) != (data_min, data_max):
+        st.session_state[min_key] = data_min
+        st.session_state[max_key] = data_max
+        st.session_state[bounds_key] = (data_min, data_max)
+
+    c_min, c_max, c_reset = st.columns([2, 2, 1])
+    with c_min:
+        manual_min = st.number_input(
+            f"Min {col_name}",
+            value=float(st.session_state[min_key]),
+            step=step,
+            format=fmt,
+            key=min_key,
+        )
+    with c_max:
+        manual_max = st.number_input(
+            f"Max {col_name}",
+            value=float(st.session_state[max_key]),
+            step=step,
+            format=fmt,
+            key=max_key,
+        )
+    with c_reset:
+        st.write("")
+        st.write("")
+        if st.button("Reset", key=f"{key_prefix}_{col_name}_reset", use_container_width=True):
+            st.session_state[min_key] = data_min
+            st.session_state[max_key] = data_max
+            st.rerun()
+
+    low_val = min(float(manual_min), float(manual_max))
+    high_val = max(float(manual_min), float(manual_max))
+    return (low_val, high_val)
 
 
 def filter_custom_stocks_df(
@@ -519,47 +570,23 @@ def render_custom_stock_filters(source_df: pd.DataFrame, key_prefix: str):
             key=f"{key_prefix}_search",
         )
 
-    s_col1, s_col2 = st.columns(2)
-    with s_col1:
-        vol_series = pd.to_numeric(
-            source_df.get("Daily Vol %", pd.Series(dtype=float)), errors="coerce"
-        ).dropna()
-        if not vol_series.empty:
-            min_vol_pct = float(vol_series.min())
-            max_vol_pct = float(vol_series.max())
-            if min_vol_pct == max_vol_pct:
-                min_vol_pct -= 1.0
-                max_vol_pct += 1.0
-            selected_vol_range = st.slider(
-                "Filter by Daily Vol % Range (From % to %):",
-                min_value=round(min_vol_pct, 2),
-                max_value=round(max_vol_pct, 2),
-                value=(round(min_vol_pct, 2), round(max_vol_pct, 2)),
-                step=0.5,
-                key=f"{key_prefix}_daily_vol_pct_range",
-            )
-        else:
-            selected_vol_range = None
-
-    with s_col2:
-        val_series = pd.to_numeric(
-            source_df.get("Daily Vol * LTP", pd.Series(dtype=float)), errors="coerce"
-        ).dropna()
-        if not val_series.empty:
-            min_val = float(val_series.min())
-            max_val = float(val_series.max())
-            if min_val == max_val:
-                min_val = max(0.0, min_val - 1.0)
-                max_val += 1.0
-            selected_vol_ltp_range = st.slider(
-                "Filter by Daily Vol * LTP Range:",
-                min_value=round(min_val, 2),
-                max_value=round(max_val, 2),
-                value=(round(min_val, 2), round(max_val, 2)),
-                key=f"{key_prefix}_daily_vol_ltp_range",
-            )
-        else:
-            selected_vol_ltp_range = None
+    n_col1, n_col2 = st.columns(2)
+    with n_col1:
+        selected_vol_range = _manual_bounds_filter(
+            key_prefix=key_prefix,
+            col_name="Daily Vol %",
+            source_df=source_df,
+            step=1.0,
+            fmt="%.2f",
+        )
+    with n_col2:
+        selected_vol_ltp_range = _manual_bounds_filter(
+            key_prefix=key_prefix,
+            col_name="Daily Vol * LTP",
+            source_df=source_df,
+            step=100000.0,
+            fmt="%.2f",
+        )
 
     return filter_custom_stocks_df(
         source_df,
@@ -1188,7 +1215,6 @@ with tab3:
             c for c in VOL_PCT_COLS + FORMULA_VAL_COLS + PCT_COLS if c in stock_df.columns
         ]
 
-        # --- Independent Top Gainers Filter & Table ---
         st.markdown("### Top Gainers")
         filtered_gainers_pool = render_custom_stock_filters(
             stock_df, key_prefix="tab3_gainers_filter"
@@ -1201,7 +1227,7 @@ with tab3:
                 gainer_metric = st.selectbox(
                     "Rank Top Gainers By:",
                     options=rank_metric_choices,
-                    index=0,  # Defaults to Daily Vol %
+                    index=0,
                     key="tab3_gainer_metric",
                 )
             with gm_col2:
@@ -1237,7 +1263,6 @@ with tab3:
 
         st.divider()
 
-        # --- Independent Top Losers Filter & Table ---
         st.markdown("### Top Losers")
         filtered_losers_pool = render_custom_stock_filters(
             stock_df, key_prefix="tab3_losers_filter"
@@ -1250,7 +1275,7 @@ with tab3:
                 loser_metric = st.selectbox(
                     "Rank Top Losers By:",
                     options=rank_metric_choices,
-                    index=0,  # Defaults to Daily Vol %
+                    index=0,
                     key="tab3_loser_metric",
                 )
             with lm_col2:
